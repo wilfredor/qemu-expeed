@@ -118,7 +118,7 @@ TIMING_Z7II = Record(  # the Z 6II's record with the offset 2 bytes later (read 
 )
 
 SENSOR_BLOB_Z7II = Record(
-    # 2 bytes later than the Z 6II's from +4 on; live view reads records 20 and 21
+    # 2 bytes later than the Z 6II's from +4 on; photo live view reads records 20 and 21
     readout_mode=Record(0x50, width=U16 @ 0x12, height=U16 @ 0x1A)[32] @ 0xFA0,
     black_level=Record(12, level=U16 @ 6)[265] @ 0xAF440,
     version=U8 @ 0xBE014,  # the boot wants (version << 4 | next byte >> 4) in 0x150..0x15f
@@ -127,8 +127,10 @@ SENSOR_BLOB_Z7II = Record(
     # step (0x1030539a, as the Z 6II's 0x103016b0 does at +0xa0)
     gain_code=Record(4, code=U16[2] @ 0)[11] @ 0xBE480,
     gain_code_2=Record(4, code=U16[2] @ 0) @ 0xBE4AC,
-    # register bytes the gain mode fill (0x103059ac.., Z 6II 0x10301cbe..) picks by gain code
-    # thresholds; left zero: their meaning on this sensor is not known
+    # register bytes the gain mode fill (0x103059ac.., Z 6II 0x10301cbe..) picks by ISO (from
+    # ISO 400 on, 0x103067aa; the Z 6II from ISO 800), gain code buckets and readout mode, for
+    # registers 0x059c, 0x041f, 0x05e5 (+0xbe4e0..) and 0x0880, 0x0881, 0x0885 (+0xbe500..);
+    # +0xbe520 goes to 0x0056. Left zero: the camera's bytes are not in the firmware
     gain_mode_regs=U8[0x20][2] @ 0xBE4E0,
     # per ISO step, 9 steps, then mode 3's one entry at +0x48; the blob's own tables follow
     # (two halfwords at +0xbe6a8, a signed byte table at +0xbe6c0, Z 6II +0xce8a0)
@@ -181,9 +183,17 @@ DRIVE_MODE = {0: 0, 1: 1, 2: 0, 3: 1, 4: 0, 5: 1, 11: 5, 12: 1, 15: 1}
 # 24.9 s: 470 counts a line, 2556 lines, SHR 641, the 374-count offset as 5190 ns).
 STILL_Z7II = (8344, 5672)
 SENSOR_TIMING_Z7II = 4 * [(911, 5902, 8344, 532)] + 11 * [(470, 5902, 8344, 374)]
-# the stills' 2-line read and frame, as on the Z 6II, in records 0..7; live view's records 20 and
-# 21 stay zero (live view runs without them, and its readout size is not known)
-READOUT_SIZES_Z7II = 4 * [(8344, 2), STILL_Z7II]
+# the stills' 2-line read and frame, as on the Z 6II, in records 0..7. Photo live view reads
+# records 20 and 21 (the Z 6II 22 and 23, (2034, 2) and (2034, 1342)): the Z 6II's height is the
+# front end's live view input height (2020 x 1342 in the firmware's front end table at
+# 0x119c7484), its width the still record's 6104 / 3; the Z 7II's table (0x119b6afc) gives
+# 2760 x 918, so 918 lines and 8344 / 3 = 2781 pixels
+LIVE_VIEW_Z7II = (8344 // 3, 918)
+READOUT_SIZES_Z7II = (
+    4 * [(8344, 2), STILL_Z7II]
+    + 12 * [(0, 0)]
+    + [(LIVE_VIEW_Z7II[0], 2), LIVE_VIEW_Z7II]
+)
 # per ISO step: the step table 0x12062b0c holds 13, 15, 18 .. 36 thirds of an EV over ISO 3.125,
 # that is ISO 64, 100, 200 .. 12800; ISO 64 is unity gain (sensor_model.c), G = ISO / 64
 GAIN_LAW_Z7II = [iso / 64 for iso in (64, 100, 200, 400, 800, 1600, 3200, 6400, 12800)]

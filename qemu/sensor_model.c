@@ -92,8 +92,10 @@ const SensorRegMap sensor_map_imx410 = {
  * 0x0007/0x0008; the gain codes at 0x001d..0x0020 and 0x0893..0x0896 (block +0xb4, +0xb6, +0xb8,
  * +0xba). Register 0x0001 is the drive mode the synthetic mode command sets write, as on the
  * Z 6II. No register stands for the conversion gain: the block field the Z 6II sends to 0x05e1
- * (+0xbc) goes to 0x059c, and the synthetic blob leaves the gain mode tables zero. ISO 64 is unity
- * gain (the step table 0x12062b0c starts at ISO 64).
+ * (+0xbc) goes to 0x059c. The gain mode fill (0x103059ac..) switches at ISO 400 (the Z 6II's at
+ * ISO 800, where 0x05e1 becomes 3), but the bytes it sends come from the blob, which the
+ * synthetic one leaves zero, and the conversion gain factor is not known. ISO 64 is unity gain
+ * (the step table 0x12062b0c starts at ISO 64).
  */
 const SensorRegMap sensor_map_z7ii = {
     .still_reg = 0x0001,

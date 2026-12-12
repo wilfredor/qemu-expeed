@@ -69,6 +69,13 @@ static void jpegco_run(Expeed6JpegState *s)
         .shift = (r[0x400 / 4] >> 4) & 3,
     };
     const uint32_t dst = r[0x440 / 4];
+    /*
+     * Destination size in 512-byte units; 0 (no limit) when the job has no size or sets 0x404
+     * bit 1, as the downscaled first pass of the preview jobs does. The firmware's size-priority
+     * loop sizes it above the accepted size band and re-encodes with coarser tables when the
+     * returned length is above the band. What the codec does past the limit is not known: the
+     * model stops there and returns the limit as the length.
+     */
     const uint64_t limit = (uint64_t)r[0x458 / 4] * 512;
     MipuMem mem = { s->as, jpegco_mem_read, jpegco_mem_write };
     const char *err = NULL;
@@ -77,6 +84,7 @@ static void jpegco_run(Expeed6JpegState *s)
     if ((r[0] & 7) != 1) {
         qemu_log_mask(LOG_UNIMP, "expeed6.jpegco: format %u encoded as 4:2:2\n", r[0] & 7);
     }
+    /* tables 0..3 at 0x100 + n * 0x40, 64 bytes in row-major order, big-endian in each word */
     for (int t = 0; t < 2; t++) {
         unsigned sel = (r[0x00c / 4] >> (2 * t)) & 3;
         for (int k = 0; k < 64; k++) {

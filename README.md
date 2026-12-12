@@ -61,13 +61,12 @@ Known open items (details in [docs/z7ii.md](docs/z7ii.md#open-differences)):
   (the file still decodes; Fine and NEF alone are not affected);
 - the sensor model takes the exposure from the shutter and gain registers only;
   the gain mode registers are sent as zero and not read,
-  and the live view readout records of the synthetic sensor blob are zero;
+  and the readout records the release reads (10 and 11) in the synthetic sensor blob are zero;
 - the contents of some parameter bank regions are the Z 6II's;
   regions 0x23 and 0x24 differ in a few fields;
 - without the slave, the master's writes into 0x40010000..0x4013a2dc are not explained;
-- the headers in `programs/` still hold the Z 6II values, and DOOM is not ported to the Z 7II;
-- on the `z6ii` machine, `QUALITY=raw` (NEF only) does not reach live view;
-  `raw+jpeg` works.
+- the headers in `programs/` take the Z 7II values with `-DZ6II_BODY_Z7II`, but no program has run
+  on the Z 7II yet (no free memory for one is known), and DOOM is not ported to it.
 
 Documentation of this fork: [docs/z7ii.md](docs/z7ii.md) (status, milestones, build and run)
 and [docs/z7ii_addresses.md](docs/z7ii_addresses.md) (where each Z 7II address comes from).

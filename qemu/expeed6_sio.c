@@ -90,6 +90,33 @@ static bool exmcu_lens_reply(const uint16_t *tx, uint8_t *b)
     return true;
 }
 
+/* The Ex MCU's answer to request 0x0109 (command 9, class 1) with payload[0] = 2: the class 2 command 9 block
+ * with payload[0] = 3, 4 bytes, the block the master's event decoder turns into event 0x03030001.
+ * After the request the master waits up to 3 s for flag bit 4 that event sets (Z 6II 0x1039942a, wait at
+ * 0x10399482 on 0xc18682ac; Z 7II 0x10397022, 0x1039707a on 0xb186832c), in the task that also runs a 60-entry
+ * work queue (Z 6II 0xc23d9f14). Unanswered, the task stays blocked until the next such block comes by itself,
+ * the queue fills with 16 ms ticks, and the item that moves live view on when the wait ends can be dropped:
+ * then live view never starts and a release writes nothing (Z 6II with a NEF-only image quality). */
+static bool exmcu_cmd9_reply(const uint16_t *tx, uint8_t *b)
+{
+    if ((tx[4] & 0xff) != 2) {
+        return false;
+    }
+    memset(b, 0, 256);
+    b[0] = 0x09;
+    b[1] = 2;
+    b[2] = 4;
+    b[8] = 3;
+    b[0xfc] = 1;
+    b[0xfd] = 1;
+    uint8_t sum = 0;
+    for (int i = 0; i < 0xff; i++) {
+        sum += b[i];
+    }
+    b[0xff] = 0xff - sum; /* the block's bytes sum to 0xff */
+    return true;
+}
+
 void exmcu_reply_pin_update(Z6iiExmcuState *s)
 {
     if (s_master_gpio) {
@@ -158,9 +185,9 @@ static uint64_t exmcu_read(void *opaque, hwaddr off, unsigned size)
         s->rxpos++;
         if (s->rxpos >= EXMCU_BLOCK) {
             bool request = s->txn >= 1 && (s->tx[0] & 0xff) != 0;
-            if (request && (s->tx[0] & 0xffff) == 0x020d) {
+            if (request && ((s->tx[0] & 0xffff) == 0x020d || (s->tx[0] & 0xffff) == 0x0109)) {
                 uint8_t b[256];
-                if (exmcu_lens_reply(s->tx, b)) {
+                if ((s->tx[0] & 0xffff) == 0x020d ? exmcu_lens_reply(s->tx, b) : exmcu_cmd9_reply(s->tx, b)) {
                     if (s->rq_tail - s->rq_head >= ARRAY_SIZE(s->rq)) {
                         s->rq_head++;
                     }

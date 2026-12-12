@@ -34,7 +34,8 @@
  * @w: source image width
  * @h: source image height
  * @shift: input downscaler: ``output size = source size >> shift``, range 0..3
- * @qtab: luma and chroma quantisation tables in zigzag order as in DQT
+ * @qtab: luma and chroma quantisation tables in row-major (natural) order, as the codec's
+ *     table registers hold them (not the zigzag order of DQT)
  */
 typedef struct JpegJob {
     uint64_t y, c;

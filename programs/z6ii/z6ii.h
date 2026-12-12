@@ -4,6 +4,10 @@
  *
  * header-only so a program stays one position-independent blob
  *
+ * The values are the Z 6II 1.70's; built with -DZ6II_BODY_Z7II they are the Z 7II C 1.70's
+ * (Z7_2_0170.bin, see docs/z7ii_addresses.md). The T-Kernel calls, the 48 MHz counter and the
+ * display engine are the same on both bodies.
+ *
  * Copyright (c) 2026 Arne Baeyens
  *
  * This work is licensed under the terms of the GNU GPL, version 2 or later.
@@ -14,6 +18,13 @@
 #define Z6II_H
 
 #include <stdint.h>
+
+/* the body's value: Z6II_BODY(Z 6II 1.70, Z 7II C 1.70) */
+#ifdef Z6II_BODY_Z7II
+#define Z6II_BODY(z6ii, z7ii) (z7ii)
+#else
+#define Z6II_BODY(z6ii, z7ii) (z6ii)
+#endif
 
 #include "z6ii_task_groups.h"
 
@@ -176,8 +187,8 @@ static inline void z6ii_once_release(uint32_t marker)
     }                                                                                                             \
     __attribute__((section(".text.entry"), noinline)) static void body(int32_t stacd, void *exinf)
 
-#define Z6II_KNL_TCB_TABLE 0xc18ad81cu
-#define Z6II_KNL_MAX_TSKID 0xc18ad820u
+#define Z6II_KNL_TCB_TABLE Z6II_BODY(0xc18ad81cu, 0xb18ad81cu)
+#define Z6II_KNL_MAX_TSKID Z6II_BODY(0xc18ad820u, 0xb18ad820u)
 #define Z6II_TCB_STRIDE    0xd8u
 
 #define Z6II_QUIET_MAX 256u
@@ -261,21 +272,26 @@ static inline void z6ii_dcache_invalidate(uint32_t base, uint32_t len)
     __asm__ volatile("dsb" : : : "memory");
 }
 
+/* the firmware's file calls (Thumb) */
+#define Z6II_FILE_OPEN  Z6II_BODY(0x105c1717u, 0x105be9abu)
+#define Z6II_FILE_READ  Z6II_BODY(0x105c1795u, 0x105bea29u)
+#define Z6II_FILE_CLOSE Z6II_BODY(0x105c1749u, 0x105be9ddu)
+
 static inline int32_t z6ii_file_open(const char *path)
 {
-    return ((int32_t (*)(const char *, int32_t, int32_t))0x105c1717)(path, 0, 0x20);
+    return ((int32_t (*)(const char *, int32_t, int32_t))Z6II_FILE_OPEN)(path, 0, 0x20);
 }
 
 static inline int32_t z6ii_file_read(int32_t h, void *buf, uint32_t len, uint32_t *got)
 {
     uint32_t req[4] = { 1, (uint32_t)(uintptr_t)buf, len, 0 };
     *got = 0;
-    return ((int32_t (*)(int32_t, uint32_t *, uint32_t, uint32_t *))0x105c1795)(h, req, len, got);
+    return ((int32_t (*)(int32_t, uint32_t *, uint32_t, uint32_t *))Z6II_FILE_READ)(h, req, len, got);
 }
 
 static inline int32_t z6ii_file_close(int32_t h)
 {
-    return ((int32_t (*)(int32_t))0x105c1749)(h);
+    return ((int32_t (*)(int32_t))Z6II_FILE_CLOSE)(h);
 }
 
 #define Z6II_DISPENG   0x20140000u
@@ -358,7 +374,7 @@ static inline void z6ii_fill(const Z6iiPlane *p, uint32_t x0, uint32_t y0, uint3
     }
 }
 
-#define Z6II_STATUS 0xc25d6fc0u
+#define Z6II_STATUS Z6II_BODY(0xc25d6fc0u, 0xb25eaeacu)
 
 static inline uint32_t z6ii_status(uint32_t word)
 {

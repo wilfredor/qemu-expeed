@@ -13,23 +13,29 @@
 #include "z6ii.h"
 
 #define Z6II_AUDIO_RATE    24000u
-#define Z6II_AUDIO_STREAM0 0xc1cf7468u
+#define Z6II_AUDIO_STREAM0 Z6II_BODY(0xc1cf7468u, 0xb1cf7468u)
 
 #define Z6II_AUDIO_DAC_LEVEL 0x72u
 
+/* the firmware's codec and audio calls (Thumb) */
+#define Z6II_CODEC_WRITE  Z6II_BODY(0x10370cbfu, 0x1036eb6fu)
+#define Z6II_CODEC_SCRIPT Z6II_BODY(0x10370fb7u, 0x1036ee67u)
+#define Z6II_AUDIO_CALL   0x10201369u /* the same on both bodies */
+#define Z6II_AUDIO_START  Z6II_BODY(0x102e1645u, 0x102debabu)
+
 static inline int32_t z6ii_codec_write(uint32_t reg, uint32_t value)
 {
-    return ((int32_t (*)(uint32_t, uint32_t))0x10370cbf)(reg, value);
+    return ((int32_t (*)(uint32_t, uint32_t))Z6II_CODEC_WRITE)(reg, value);
 }
 
 static inline int32_t z6ii_codec_script(uint32_t id, uint32_t mode)
 {
-    return ((int32_t (*)(uint32_t, uint32_t))0x10370fb7)(id, mode);
+    return ((int32_t (*)(uint32_t, uint32_t))Z6II_CODEC_SCRIPT)(id, mode);
 }
 
 static inline int32_t z6ii_audio_codec_up(uint32_t dac_level)
 {
-    ((void (*)(int32_t))0x10201369)(0);
+    ((void (*)(int32_t))Z6II_AUDIO_CALL)(0);
     int32_t st = z6ii_codec_script(0, 0);
     const int32_t st8 = z6ii_codec_script(8, 3), st7 = z6ii_codec_script(7, 3);
     if (st == 0) {
@@ -101,7 +107,7 @@ static inline void z6ii_audio_start(Z6iiAudioRing *r, uint32_t base, uint32_t fr
     r->rec[4] = 1;
     r->rec[5] = 0;
     r->rec[0xc] = 0;
-    ((int32_t (*)(int32_t, int32_t, int32_t, int32_t, int32_t))0x102e1645)(1, 0, 0, 0, 0);
+    ((int32_t (*)(int32_t, int32_t, int32_t, int32_t, int32_t))Z6II_AUDIO_START)(1, 0, 0, 0, 0);
     r->last_idx = r->rec[9] < slots ? r->rec[9] : 0;
     r->submitted = r->last_idx;
 }

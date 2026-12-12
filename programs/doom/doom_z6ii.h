@@ -12,6 +12,11 @@
 
 #include <stdint.h>
 
+#ifdef Z6II_BODY_Z7II
+/* 0x90240000..0x91800000 and the loader's 0xd04c0000 are DRAM the Z 7II firmware uses (docs/z7ii.md) */
+#error "the DOOM port's memory map is the Z 6II's: not ported to the Z 7II"
+#endif
+
 #define DOOM_PLANE_C       0x90240000u  /* the overlay plane color buffer */
 #define DOOM_PLANE_A       0x903a0000u  /* ... and its alpha */
 #define DOOM_LOG           0x90450000u  /* the printf ring: a write index and then the text */

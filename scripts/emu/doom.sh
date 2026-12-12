@@ -14,6 +14,9 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$ROOT"
 DISPLAY_ARG="${1:-gtk}"
 OUT="${2:-out/doom_play}"
+# the port's memory (0x9044ff00..0x91800000, the load address 0xd04c0000) is the Z 6II's: on the Z 7II
+# these addresses are DRAM the firmware uses (docs/z7ii.md)
+[ "${MODEL:-z6ii}" = z6ii ] || { echo "doom.sh: MODEL=$MODEL: the DOOM port runs on the Z 6II only" >&2; exit 1; }
 [ -f DOOM1.WAD ] || { echo "doom.sh: needs DOOM1.WAD (the shareware WAD) in the repository root" >&2; exit 1; }
 [ -f out/doom_port/doom.bin ] ||
     { echo "doom.sh: needs out/doom_port/doom.bin: build it with programs/doom/build.sh" >&2; exit 1; }

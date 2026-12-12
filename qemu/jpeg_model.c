@@ -16,13 +16,6 @@
 
 #include <jpeglib.h>
 
-/* zigzag index -> row-major index */
-static const uint8_t zigzag_to_natural[64] = {
-    0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,  12, 19, 26, 33, 40, 48,
-    41, 34, 27, 20, 13, 6,  7,  14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23,
-    30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
-};
-
 typedef struct {
     struct jpeg_error_mgr pub;
     jmp_buf jmp;
@@ -84,9 +77,9 @@ uint8_t *jpeg_model_encode(const JpegJob *j, MipuMem mem, size_t *len, const cha
     for (int t = 0; t < 2; t++) {
         unsigned int nat[64];
         for (int k = 0; k < 64; k++) {
-            nat[zigzag_to_natural[k]] = j->qtab[t][k] ? j->qtab[t][k] : 1;
+            nat[k] = j->qtab[t][k] ? j->qtab[t][k] : 1;
         }
-        jpeg_add_quant_table(&ci, t, nat, 100, TRUE);
+        jpeg_add_quant_table(&ci, t, nat, 100, TRUE);  /* libjpeg writes DQT in zigzag order */
     }
     jpeg_start_compress(&ci, TRUE);
     for (uint32_t oy = 0; oy < oh; oy++) {

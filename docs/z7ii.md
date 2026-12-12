@@ -225,6 +225,157 @@ banks, no card unless said).
     of metadata differ) and `DSC_0001.JPG` (Quality Normal, 15,084,196 bytes, with the same cut
     message as milestone 14); with key 0x0502 = 0 as well the JPEG is Fine,
     28,370,262 bytes, and nothing is cut.
+16. **Ex MCU request 0x0109 (both bodies).** The master sends the Ex MCU request 0x0109
+    (command 9, class 1, payload[0] = 2) twice after the power-on, and then waits up to 3 s for
+    flag bit 4 (Z 6II 0x1039942a, wait at 0x10399482 on 0xc18682ac; Z 7II 0x10397022, wait at
+    0x1039707a on 0xb186832c). The bit is set for event 0x03030001 (Z 6II callback 0x10396b6a,
+    from the Ex MCU event dispatcher 0x10241c8c), which a class 2 command 9 block with
+    payload[0] = 3 raises. The Ex MCU model had no answer for 0x0109, so only the 9:3 blocks
+    `run_emulator.sh` pushes every 2 s ended the waits: the second request (Z 6II 11.84 s) waited
+    until 13.60 s. The waiting task also runs a 60-entry work queue (Z 6II 0xc23d9f14, items of
+    0x5c bytes, put 0x10225714); from 12.85 s it is full of 16 ms ticks and new items are
+    dropped. When the wait ends, the event 0x04190042 callback posts the item 0x10316370, which
+    raises event 0xc and moves the live view state (byte 0xc1868a71) from 6 to 8. On the Z 6II
+    with `QUALITY=raw` that post came at 13.600884 s, while the queue was still full, and was
+    dropped (47 drops from 12.85 s, the last one that item); with NEF + JPEG it came 0.7 ms
+    later, after the queue had started to drain. The state stayed 6, the IPU's per-frame jobs
+    (0x9100/0x3100) and the MIPU were never started: black panel, no shutter speed or ISO, and a
+    release with nothing written. The Ex MCU model (`expeed6_sio.c`, `exmcu_cmd9_reply`) now
+    answers 0x0109 with payload[0] = 2 by that block, as it answers the lens requests; the
+    requests are acknowledged at once (Z 6II 10.07 s and 10.39 s). The Z 6II then writes
+    `DSC_0001.NEF` with `QUALITY=raw`: 28,415,663 bytes, 6064 x 4040 for LibRaw, black 1008,
+    white 16383, NikonNEFInfo (0xc7d5) present, raw data identical to the NEF of
+    `QUALITY=raw+jpeg`. The other runs keep their outputs (see the last item of
+    [Open differences](#open-differences)).
+17. **JPEG size priority and the codec's tables (both bodies).** The slave encodes each JPEG in
+    a loop (Z 7II 0x100b1c3a, Z 6II 0x100b1c42): set up the codec job (0x10095e58), start it,
+    wait, then the step (0x100b1aca) passes the length the codec returns (0x24072020) to the
+    rate controller (0x1012f542), which accepts it or picks a new quantisation scale for
+    another pass. The request holds a target, an upper and a lower bound; the tables are the
+    standard luminance and chrominance tables times scale / 65536, rounded, 1..255 (0x1012f562).
+    The bounds are checked at 0x1012f2fa (at most 30 passes); a retry's scale is the last
+    scale times a factor from the length / target ratio (0x1012f5a2: 32 times the ratio looked
+    up in the table 0x101ef740 of {x, factor / 256} pairs; 14,768,640 / 11,360,256 gives 41,
+    factor 397, and 0x10a3 becomes 0x19cc, the second pass's scale at run time). The
+    job's destination size (64 bits at job +0x68) goes to register 0x458 in 512-byte units
+    (setup at 0x10096040; 0, no limit, without a size or with the flag that sets 0x404 bit 1).
+    Values at run time (Z 7II, release at 25 s):
+
+    | stream | target | lower, upper | destination (0x458) |
+    |---|---|---|---|
+    | 8256 x 5504 Normal | 11,360,256 (w h / 4) | 9,074,892, 14,755,020 | 14,768,640 (0x70ad) |
+    | 8256 x 5504 Fine | 22,720,512 (w h / 2) | 18,171,972, 29,532,228 | |
+    | 1620 x 1080 Normal | 437,400 | 349,407, 568,107 | 568,832 (0x457) |
+    | 640 x 424 Normal | 67,840 | 54,192, 88,112 | 88,576 (0xad) |
+
+    The upper bound minus the lower is half the target, and the destination is 1.3 times the
+    target rounded up to 512 bytes (Z 6II 6048 x 4024 Normal: 0x3c59, 7,909,888 bytes). The cut
+    of milestone 14 is the first main-image pass (scale 0x10a3) running past that
+    destination; the model returns the destination size as the length, the step finds it above
+    the upper bound and the second pass (scale 0x19cc) fits. With Fine the first pass fits
+    (26.7 MB) and is kept.
+    The codec model took the four 64-byte tables at 0x24072100 for zigzag order; they are row
+    by row: the first main-image pass loads luminance `1 1 1 1 2 3 3 4 / 1 1 1 1 2 4 4 4 / ..`
+    and chrominance `1 1 2 3 6 6 6 6 / 1 1 2 4 6 6 6 6 / ..`, the rows of the standard tables
+    (16 11 10 16 24 40 51 61 ..; 17 18 24 47 99 ..) times 0x10a3 / 65536; and the DQT of the
+    JpgFromRaw preview in a NEF from a real Z 7II, put back in row order, is the same standard
+    tables at half scale. The model (`jpeg_model.c`) now takes them row by row. The Huffman
+    tables of that real preview are the standard ones, as the model's (libjpeg defaults).
+    Every JPEG changes size: on the Z 6II baseline the main image is now one pass of
+    7,216,348 bytes and `DSC_0001.JPG` 7,882,121 bytes (8,220,246 before); the flash image and
+    the panel md5s stay the same. On the Z 7II the first Normal pass is still 18,616,050 bytes
+    (19,135,442 before), the second 13,860,510, and `DSC_0001.JPG` 14,549,305 bytes. The
+    first pass is too large for the picture, not for the codec: the real preview decoded and
+    encoded with the first pass's tables (libjpeg, 4:2:2, standard Huffman tables) is
+    8,233,866 bytes, the emulated `DSC_0001.JPG` decoded and encoded the same way 16,036,175
+    (the preview was already quantised, so the camera's own picture would be somewhat larger
+    than that). Fine with key 0x0502 = 0 gives a 27,851,162-byte JPEG, nothing cut.
+18. **Gain mode registers (read, not filled).** The gain mode fill reads the blob bytes into
+    block fields +0xbc..+0xc2, and frame op 4 sends them with the gain codes (Z 7II 0x102fe2e4,
+    commands `81 hh ll data`, lengths 7, 4, 4, 4, 4, 5, 4, 7, 0):
+
+    | register | field | Z 7II byte (0x103059ac..0x10305bee) |
+    |---|---|---|
+    | 0x001d..0x0020 | +0xb4, +0xb6 | gain codes, pair 1 |
+    | 0x0056 | +0xc2 | (+0xbe520 << 4) & 0x30 (0x10305804) |
+    | 0x041f | +0xbd | pair 1 bucket: +0xbe4e6..e9 (s = 0), +0xbe4ea..ed (s = 1) |
+    | 0x059c | +0xbc | (+0xbe4e0+s & 0x7f) << 1, ORed with (s = 0: +0xbe4e2 / +0xbe4e3, s = 1: +0xbe4e4 / +0xbe4e5) << 4 by the first threshold |
+    | 0x05e5 | +0xbe | +0xbe4ee+s, or +0xbe4f0+s when the block's mode byte is 8, 9, 10 or 12 |
+    | 0x0880 | +0xbf | +0xbe500+s2 ORed with the threshold byte (+0xbe502..505) << 1, (+0xbe506, or +0xbe507 when block byte 3 is 2) << 2 and +0xbe508 << 4 |
+    | 0x0881 | +0xc1 | +0xbe512+s2, or +0xbe514+s2 in modes 8, 9, 10, 12 |
+    | 0x0885 | +0xc0 | pair 2 bucket: +0xbe509..50c (s2 = 0), +0xbe50d..510 (s2 = 1), ORed with +0xbe511 << 5 |
+    | 0x0893..0x0896 | +0xb8, +0xba | gain codes, pair 2 |
+
+    The pair's gain is the smaller of its two codes. The bucket thresholds are 0x8d9, 0xcd0,
+    0xf00 (2265, 3280, 3840) with s = 0 and 0x349, 0xa50, 0xd7a (841, 2640, 3450) with s = 1;
+    the first one also picks the 0x059c and 0x0880 threshold byte. The selector 0x103067aa
+    takes the exposure's {x, y} (y / x is the EV over ISO 3.125; the ISO step table holds thirds
+    of it)
+    and returns y >= 21 x / 3: s = 1 from ISO 400 (21 thirds) on. The Z 6II's selector
+    0x10302ad6 is the same with 24 thirds, ISO 800, which is where the Z 6II blob's bytes turn
+    0x05e1 into 3, the high conversion gain the sensor model reads (s = 1: +0xce6a1 | +0xce6a3 << 1
+    | +0xce6a4 << 2 = 3), and where the Z 6II gain law drops from 4.484 to 1.761. Pair 1 takes
+    s from the exposure the driver adjusts (0x103008a8), pair 2 (s2) from the block's own
+    (+4, +8). At run time (Z 7II, default run) x = 192: live view y = 960 (ISO 100) and 1275
+    give s = 0 with codes 0x05c1 and 0x0cb6, then y = 1774 gives s = 1 with codes 0x0f74; the
+    release has y = 1792 (ISO 2000), codes 0x0f7c and mode byte 5 (live view 0xb), so the mode
+    bytes 8, 9, 10, 12 are not used there; fields +0xbc..+0xc2 are all zero, as the blob is.
+    The bytes themselves are calibration data of the camera's blob, not in either firmware image
+    (the Z 6II blob's byte strings do not occur in them), and the Z 7II's register layout differs
+    from the IMX410's (0x05e1 / 0x05e2, 0x05a6, 0x05a8, 0x041f, 0x0424, 0x05f7 / 0x05f8, 0x0055
+    on the Z 6II, from 0x102faf70). So the blob keeps them zero and `sensor_map_z7ii` has no
+    conversion gain register: nothing in the images gives the Z 7II's bit meaning or its
+    conversion gain factor. The thresholds with s = 1 (from 841, an analog gain of 1.26) suggest
+    smaller codes from ISO 400 on, as on the Z 6II from ISO 800, but the synthetic gain law
+    (G = ISO / 64) stays as it is.
+19. **Live view readout records.** The readout record a frame request uses is the one its
+    op/mode index (0x102ff282; Z 6II 0x102fbd00) names through the identity table 0x12062cc9
+    (Z 6II 0x12073695). Op 1 of 0x102ff398 (Z 6II 0x102fbe6c) passes it to 0x102fefc0
+    (Z 6II 0x102fbbec), which copies it to the sensor interface through 0x10295c10: halfwords
+    +0x12..+0x1a (Z 6II +0x10..+0x18) to 0x20061234..0x2006123c, the other fields to
+    0x20061224..0x2006128c (through 0x102959ac as well), byte +6 to the timing lookup. The query
+    0x10305fc0
+    (Z 6II 0x103022d0, called through 0x102da580 from 0x1026f548) returns +0x1c, +0x18, +0x2a,
+    +0x28, +0x1a, +0x1f, +0x20 (Z 6II two bytes earlier) and the timing record's bytes
+    +0xa/+0xb. Run-time probes: photo live view reads records 20 and 21 from 10.12 s
+    (Z 6II 22 and 23), and both bodies read record 26 once at 10.28 s; the Z 6II reads its
+    records 23 width 2034 (+0x10) and height 1342 (+0x18), and its query returns 1342 as the
+    height. The front end's live view input is not taken from the record: with records 20 and
+    21 zero the Z 7II firmware programs FE 0x1d00/0x1d04 with 2760 x 918 (output B 1380 x 918),
+    the Z 6II 2020 x 1342 (1514 x 1006). Both come from the firmware's front end table, entry 0
+    of the descriptor {0x119b6afc, 6} at 0x119ba12c (Z 6II {0x119c7484, 5} at 0x119caa20,
+    entries 0x178 bytes apart: height, then width at +4, the output width at -8 and the
+    active width at -6), which on the Z 7II holds {2072, 8288, 918, 2760} (Z 6II {1516, 6064,
+    1342, 2020}); the Z 7II's entries 1 and 5 are a 1816 x 1212 window at column 472. The
+    Z 6II's synthetic records match that table's height and take the still record's width
+    over 3 (6104 / 3 = 2034), so records 20 and 21 are now (2781, 2) and (2781, 918): 8344 / 3
+    and the table's 918 lines. At run time the Z 7II then sends 2781 and 918 to 0x20061234 and
+    0x2006123c and its query returns 918; the panel at 35 s (md5 5d7969bc...) and the
+    14,549,305-byte JPEG are the same as with zero records, as the models do not read those
+    sensor interface registers. The Z 7II release (25.03 s) reads records 10
+    and 11, which are zero (the Z 6II release reads none); records 0..7 are not read in these
+    runs.
+20. **Program headers per body.** The headers in `programs/z6ii/` give the Z 7II values when a
+    program is built with `-DZ6II_BODY_Z7II` (`Z6II_BODY(z6ii, z7ii)` in `z6ii.h`); without it they
+    are the Z 6II values as before (a test file using every call compiles to the same code with
+    the old and the new headers). Changed for the Z 7II: the task control block table pointer and
+    count (0xb18ad81c, 0xb18ad820), the file calls (open 0x105be9ab, read 0x105bea29, close
+    0x105be9dd), the status words (0xb25eaeac), the audio stream record (0xb1cf7468), the codec
+    calls (write 0x1036eb6f, script 0x1036ee67), the audio start call (0x102debab) and the
+    114 task values of `z6ii_task_groups.h`. Kept: the T-Kernel calls and the suspend and resume
+    function codes (0x80180100, 0x80190100; the kernel code 0x10108000..0x10130000 differs only in
+    data addresses), the call 0x10201369, the 48 MHz counter and the display engine registers.
+    The task values come from the task control blocks at 22 s: both bodies have 275 tasks, and
+    each task id has the same entry code, stack size and priority on both, so each Z 6II value
+    maps to the exinf of the task with the same id (all 114 found; the three groups that moved
+    by one shift, +0x78 after -0x10000000 and +0 twice, come out the same). At 22 s both bodies
+    hold 0x20200 in status word 0 (main switch bit
+    0x200), the display engine's plane registers hold the same size (1024 x 682) and pitches
+    (0x800, 0x400), and the audio stream record holds the same words apart from code and data
+    addresses (Z 7II 0x102decbb for the Z 6II's 0x102e176f). The DOOM port is still Z 6II only:
+    `doom_z6ii.h` stops a Z 7II build and `doom.sh` refuses `MODEL=z7ii`, as its memory
+    (0x9044ff00..0x91800000, the load address 0xd04c0000) is Z 7II DRAM in use. No program has
+    been run on the Z 7II yet: free memory for one is not known.
 
 ## Image quality
 
@@ -266,11 +417,11 @@ known.
 |---|---|---|
 | version | +0xbe014 | 0x15 |
 | black levels | +0xaf440 | 1008 |
-| readout records, stride 0x50, width +0x12, height +0x1a | +0xfa0 | records 0..7: 8344 x 2 and 8344 x 5672 in turn, as the Z 6II's full-frame pairs; live view's records 20 and 21 zero |
+| readout records, stride 0x50, width +0x12, height +0x1a | +0xfa0 | records 0..7: 8344 x 2 and 8344 x 5672 in turn, as the Z 6II's full-frame pairs; live view's records 20 and 21: 2781 x 2 and 2781 x 918 (milestone 19); the release's 10 and 11 and record 26 zero |
 | timing, mode << 6 + rate << 4: line length +2/+4, lines +6, width +8, offset +0xc | +0xbe0c0 | 15 modes x 4 rates; modes 0..3 911 counts, 4..14 470 counts, 5902 lines (5672 + the Z 6II's 230 lines of blanking), 8344 pixels, offset 532 / 374 counts |
 | gain codes, 4 bytes a step (two codes) | +0xbe480; mode 3 reads one entry at +0xbe4ac, not indexed by step | steps 0..8 = ISO 64, 100, 200 .. 12800 (step table 0x12062b0c: 13, 15, 18 .. 36 thirds of an EV over ISO 3.125); G = ISO / 64, code = 4095 (1 - 1/G) up to 3966 |
 | channel trims, Q12, 8 bytes a step | +0xbe650; mode 3's one entry at +0xbe698 | 1.0, or the gain a capped code leaves out |
-| gain mode bytes | +0xbe4e0, +0xbe500 | zero |
+| gain mode bytes (milestone 18) | +0xbe4e0, +0xbe500, +0xbe520 | zero: picked by ISO (from 400 on) and gain code buckets for registers 0x0056, 0x041f, 0x059c, 0x05e5, 0x0880, 0x0881, 0x0885; the values are not in the firmware |
 | mode command sets, 0x220 bytes each, one per mode (frame op 2) | +0xbf3b0, lengths +0xc13b0 | `81 00 01 d`: register 0x0001 = d, d = 0 or 1 for the still modes 0..3, 5 for live view (mode 8); lengths (4, 0) |
 
 The still modes are 0..3: frame ops 10 and 11 of the op/mode table 0x12062b30 pick set 0 or 1
@@ -283,28 +434,35 @@ from them.
 
 ## Open differences
 
-- **NEF on the Z 6II, RAW only.** With `QUALITY=raw+jpeg` the `z6ii` machine writes
-  `DSC_0001.NEF` (28,415,663 bytes, 6064 x 4040 for LibRaw, black 1008, white 16383,
-  NikonNEFInfo present) and `DSC_0001.JPG`. With `QUALITY=raw` the panel shows `RAW` and 21 shots
-  left but live view never starts (black at 23 s, no shutter speed or ISO) and a release writes
-  nothing. The sensor commands up to 11.7 s are the same as with JPEG; the
-  cause is not known. The Z 7II is not affected.
-- **JPEG codec cut, Normal only.** The `jpegco` cut of milestone 14 happens with JPEG Normal
-  (alone or with a NEF), not with Fine (28,370,262-byte JPEG, no cut) or with a NEF alone, so
-  the 14,768,640-byte destination of the first job depends on the quality, and the model's
-  19.1 MB Normal stream is larger than what the firmware allows for Normal.
+- **Ex MCU command 9.** What request 0x0109 with payload[0] = 2 asks the Ex MCU to do, and what
+  the pushed command 9 blocks with payload[0] = 6 and 1 stand for, is not known; the answer is
+  the block the master's wait accepts (milestone 16).
+- **JPEG codec past its destination.** What the codec does when a stream reaches the size in
+  0x458 (stop and report that size, raise an error, or keep counting) is not known; the slave's
+  interrupt handler (0x10095ade) reads the length at 0x020 when 0x02c bit 31 is set and resets
+  the codec on the error bits of 0x480 under 0x484 (bits 18, 22, 23). The model stops at the
+  size and reports it, which the size-priority loop takes as too large (milestone 17). The
+  emulated picture encodes to about twice the bytes of the camera's own preview of the scene,
+  so the first Normal pass on the Z 7II always runs past its destination.
 - **Sensor model.** The exposure comes from SHR and the four gain codes; the gain mode bytes
   (registers 0x059c, 0x041f, 0x05e5, 0x0880, 0x0881, 0x0885, 0x0056) are sent as zero and not
-  read. The still marker is register 0x0001 of the synthetic mode command sets.
-- **Live view readout records** 20 and 21 are zero; live view runs without them.
+  read. How the firmware picks them is known (milestone 18: a switch at ISO 400, gain code
+  buckets, readout mode); their values, the meaning of their bits and the Z 7II's conversion
+  gain factor are not, as they come from the camera's blob. The still marker is register 0x0001
+  of the synthetic mode command sets.
+- **Readout records.** Records 20 and 21 (live view) hold sizes from the front end table and
+  the Z 6II's pattern (milestone 19); what the sensor interface does with 0x20061234.. is not
+  modelled, and the other record fields (+0..+0xe, +0x1c on) are zero on both bodies. The
+  Z 7II release reads records 10 and 11 and both bodies read record 26 at 10.28 s; on the
+  Z 7II these are zero, and the release's readout size is not known from the images.
 - **Parameter banks.** Region places are the Z 7II's; regions 0x13, 0x15 and 0x1c are read at
   the same offsets on both bodies (run-time watch to 25 s); regions 0x23 and 0x24 differ in a
   few fields.
 - **Writes into 0x40010000..0x4013a2dc** without the slave (milestone 3): not explained.
-- **`programs/`.** The firmware calls and the status words were matched (addresses page), but
-  the headers still hold the Z 6II values; the DOOM demo's memory is not ported. The Z 6II
-  payload area 0xd0000000 is Z 7II DRAM; the power-on payload uses the top 0x400 bytes of the
-  boot block instead (VA 0x1001fc00, see the addresses page).
+- **`programs/`.** The headers take the body at build time (milestone 20), but no program has
+  run on the Z 7II: the DOOM port's memory and the Z 6II payload area 0xd0000000 are Z 7II DRAM
+  in use, and no free area for a program is known yet (the power-on payload uses the top 0x400
+  bytes of the boot block, VA 0x1001fc00, which the MMU maps read-only).
 - **The `z6ii` machine is unchanged.** With `Z6_2_0170.bin`, the slave, no card and no settings
   dump, `MODEL=z6ii run_emulator.sh none` reaches live view at 22 s, and the panel and the run
   log are identical to a build of the machine before the body table and the per-body memory
@@ -312,4 +470,18 @@ from them.
   `Z6II_KEYS="shift@24/3,s@25/1"`, `HANDOVER=25`, the settings dump and the Z 7II sample NEF as
   the scene, the flash image (md5 96f5e9eb...) and the final panel (md5 f575fa38...) are the
   same as before, and the card gets the same 8,220,246-byte `DSC_0001.JPG`.
-  With `QUALITY` unset this still holds after the image quality option (same md5s and file).
+  With `QUALITY` unset this still holds after the image quality option (same md5s and file),
+  and after the Ex MCU's answer to request 0x0109 (milestone 16): same flash image and panel
+  md5s and an 8,220,246-byte `DSC_0001.JPG`; the Z 7II still writes the 15,088,900-byte JPEG
+  and, with `QUALITY=raw`, the 54,930,034-byte NEF (8288 x 5520, black 1008, white 16383,
+  0xc7d5 present).
+  The codec's tables in row order (milestone 17) change every JPEG, the Z 6II's included: the
+  reference values are now flash image 96f5e9eb..., panel f575fa38... (both unchanged) and a
+  7,882,121-byte `DSC_0001.JPG` on the Z 6II; with `QUALITY=raw` a 28,435,119-byte NEF (the
+  JpgFromRaw preview changed; raw data unchanged, 6064 x 4040, black 1008, white 16383,
+  0xc7d5 present). The Z 7II writes a 14,549,305-byte JPEG and, with `QUALITY=raw`, a
+  54,884,978-byte NEF (8288 x 5520, black 1008, white 16383, 0xc7d5 present, raw data the
+  sample's times 1.2578 within 0.52).
+  The per-body program headers (milestone 20) change no machine source; a clean build after them
+  gives the same values (Z 6II flash image, panel and 7,882,121-byte JPEG; Z 7II 14,549,305-byte
+  JPEG and 54,884,978-byte NEF).
