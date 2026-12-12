@@ -30,6 +30,20 @@ typedef struct {
     uint16_t *px;
 } SensorScene;
 
+/* Where a sensor keeps the exposure in its registers, per body */
+typedef struct SensorRegMap {
+    uint16_t still_reg;        /* written at the start of a readout: a still while its value <= 1 */
+    uint16_t shr_reg;          /* the shutter (SHR), 14 bits, little-endian over two registers */
+    uint16_t gain_regs[4];     /* the analog gain codes, 12 bits each; G = 4095 / (4095 - code) */
+    uint16_t hcg_reg;          /* high conversion gain when it holds 3 (0: the sensor has none here) */
+    double g_iso100;           /* the analog gain at ISO 100 */
+    double hcg;                /* the sensitivity factor of the high conversion gain */
+    uint16_t dirty[4][2];      /* register ranges that change a still's exposure, {0, 0} ends */
+} SensorRegMap;
+
+extern const SensorRegMap sensor_map_imx410; /* Z 6II */
+extern const SensorRegMap sensor_map_z7ii;   /* Z 7II */
+
 typedef struct {
     unsigned shr;
     double t_s;
@@ -43,6 +57,7 @@ int sensor_scene_load(SensorScene *sc, const char *path);
 void sensor_readout(const SensorScene *sc, uint32_t in_w, uint32_t in_h, uint32_t y0, uint32_t rows,
                     float exposure, float *out);
 
-int sensor_exposure(const uint8_t *reg, uint32_t v, uint32_t h, uint32_t ofs_ns, SensorExposure *out);
+int sensor_exposure(const SensorRegMap *map, const uint8_t *reg, uint32_t v, uint32_t h, uint32_t ofs_ns,
+                    SensorExposure *out);
 
 #endif

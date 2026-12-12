@@ -22,9 +22,21 @@ typedef struct {
     uint32_t dflt;
 } LliWinSlot;
 
-static const LliWinSlot lli_slots_master[] = {
+/*
+ * The master's windows 0 and 1 cover bus 0 in two halves, 64 MiB each on the Z 6II and 128 MiB
+ * each on the Z 7II, and windows 2 and 3 follow them (ExpeedModel.lli_mas_low_window): the master
+ * images' window tables (Z 6II 0x1244c0c4, Z 7II 0x12444444) give the first block 128 MiB at bus 0
+ * on the Z 6II and 256 MiB on the Z 7II, and the next one (windows 2, 3) at bus 0x08000000 and
+ * 0x10000000. The slave's tables are the same on both bodies.
+ */
+static const LliWinSlot lli_slots_master_z6ii[] = {
     { 0, 0x00000000, 0x04000000, 0 },          { 1, 0x04000000, 0x04000000, 0 },
     { 2, 0x08000000, 0x08000000, 0 },          { 3, 0x10000000, 0x08000000, 0 },
+    { 4, 0x20000000, 0x10000000, 0xc0000000 }, { 5, 0x30000000, 0x10000000, 0xd0000000 },
+};
+static const LliWinSlot lli_slots_master_z7ii[] = {
+    { 0, 0x00000000, 0x08000000, 0 },          { 1, 0x08000000, 0x08000000, 0 },
+    { 2, 0x10000000, 0x08000000, 0 },          { 3, 0x18000000, 0x08000000, 0 },
     { 4, 0x20000000, 0x10000000, 0xc0000000 }, { 5, 0x30000000, 0x10000000, 0xd0000000 },
 };
 static const LliWinSlot lli_slots_slave[] = {
@@ -372,12 +384,15 @@ void expeed6_lli_link_clusters(MemoryRegion *sysmem)
         memory_region_init_alias(win, NULL, "expeed6.lli.window", s_slave_root, 0xc0000000ULL, 0x10000000ULL);
         memory_region_add_subregion_overlap(sysmem, 0x40000000ULL, win, 2);
         MemoryRegion *winsla = g_new(MemoryRegion, 1);
-        memory_region_init_alias(winsla, NULL, "expeed6.lli.window.sla", sysmem, 0xc0000000ULL, 0x10000000ULL);
+        memory_region_init_alias(winsla, NULL, "expeed6.lli.window.sla", sysmem, expeed_model->sla_window_peer,
+                                 0x10000000ULL);
         memory_region_add_subregion_overlap(s_slave_root, 0x40000000ULL, winsla, 2);
         if (s_master_idmac && s_slave_idmac) {
-            expeed6_idmac_set_as(s_master_idmac, lli_dma_view(sysmem, s_slave_root, "expeed6.lli.dma.mas",
-                                                              lli_slots_master, ARRAY_SIZE(lli_slots_master),
-                                                              s_master_lli->win_mr, s_master_lli->win_dflt));
+            const bool wide = expeed_model->lli_mas_low_window == 0x08000000u;
+            const LliWinSlot *mas = wide ? lli_slots_master_z7ii : lli_slots_master_z6ii;
+            const int nmas = wide ? ARRAY_SIZE(lli_slots_master_z7ii) : ARRAY_SIZE(lli_slots_master_z6ii);
+            expeed6_idmac_set_as(s_master_idmac, lli_dma_view(sysmem, s_slave_root, "expeed6.lli.dma.mas", mas,
+                                                              nmas, s_master_lli->win_mr, s_master_lli->win_dflt));
             expeed6_idmac_set_as(s_slave_idmac, lli_dma_view(s_slave_root, sysmem, "expeed6.lli.dma.sla",
                                                              lli_slots_slave, ARRAY_SIZE(lli_slots_slave),
                                                              s_slave_lli->win_mr, s_slave_lli->win_dflt));

@@ -1,5 +1,5 @@
 /*
- * The Z 6II image sensor register interface
+ * The image sensor's register interface (Z 6II, Z 7II)
  * 
  * ... on SIO channel 8 and the exposure it asks for,
  * the pixel processing comes from qemu/sensor_model.c
@@ -56,7 +56,8 @@ void sensor_spi_word(uint16_t w)
         s->addr |= b;
     } else if (s->pos > 2) {
         const uint16_t r = (uint16_t)(s->addr + s->pos - 3);
-        if (r == 0x0001) {
+        const SensorRegMap *map = expeed_model->sensor_map;
+        if (r == map->still_reg) {
             const bool still = b <= 1;
             if (s->in_still && !still && s->still_f > 0 && s->still_done) {
 
@@ -68,8 +69,11 @@ void sensor_spi_word(uint16_t w)
             s->in_still = still;
         }
 
-        s->still_dirty |=
-            s->in_still && ((r >= 0x0005 && r <= 0x0006) || (r >= 0x003d && r <= 0x004a) || r == 0x05e1);
+        bool dirty = false;
+        for (int k = 0; k < 4 && map->dirty[k][0]; k++) {
+            dirty |= r >= map->dirty[k][0] && r <= map->dirty[k][1];
+        }
+        s->still_dirty |= s->in_still && dirty;
         s->reg[r] = b;
     }
     s->pos++;
@@ -87,7 +91,7 @@ static bool sensor_exposure_now(double *f)
     const uint32_t v = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
     const uint32_t h = b[8] | b[9] << 8;
     const uint32_t ofs = b[0xc] | b[0xd] << 8 | b[0xe] << 16 | (uint32_t)b[0xf] << 24;
-    if (sensor_exposure(s->reg, v, h, ofs, &ex)) {
+    if (sensor_exposure(expeed_model->sensor_map, s->reg, v, h, ofs, &ex)) {
         return false;
     }
     *f = ex.sens / s->e0;

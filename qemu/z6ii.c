@@ -22,6 +22,7 @@
 #include "hw/loader.h"
 #include "hw/misc/unimp.h"
 #include "expeed6.h"
+#include "sensor_model.h"
 #include "expeed6_sio.h"
 #include "expeed6_hdmac.h"
 #include "z6ii.h"
@@ -206,6 +207,10 @@ static void z6ii_pause_at_schedule(const char *spec)
  *   {0xb2c00000, 0xb5f00000} where the Z 6II's holds {0xc2be0000, 0xc6100000}.
  * - the DualEngine ring: the 0xc618-byte zero-filled block of scatter entry 14, 0xb7cf0000
  *   (0xc7ef0000 on the Z 6II); the scatter table copy at 0x100340e4 names it in both images.
+ * - the slave's LLI window: the slave image's window table (Z 7II slave 0x1087100c, Z 6II slave
+ *   0x10870bd8) pairs the slave's 0x40000000 (256 MiB) with the master's 0xb0000000 on the Z 7II,
+ *   0xc0000000 on the Z 6II, and the next word names the ring (0xb7cf0000, 0xc7ef0000). The
+ *   master's table (Z 7II 0x1244448c, Z 6II 0x1244c10c) keeps the slave's 0xc0000000 on both.
  * - the MIPU's stream page: the MIPU driver programs its output ring (MIPU +0x488..+0x4a4) and the IIP
  *   window with 0x40000000/0x40008000 where the Z 6II's programs 0x80000000/0x80008000: the 1 MiB page
  *   the MMU maps as device memory at 0x40000000 (0x80000000 on the Z 6II, under scatter entry 5 of each).
@@ -218,20 +223,24 @@ static const ExpeedModel expeed_models[] = {
     {
         .name = "z6ii", .camera = "Z 6II", .master_image = "eg1850_mas",
         .ram_base = 0x80100000ULL, .ram_size = 0x7ff00000ULL,
-        .ring_mas = 0xc7ef0000ULL,
+        .ring_mas = 0xc7ef0000ULL, .sla_window_peer = 0xc0000000u,
+        .lli_mas_low_window = 0x04000000u,
         .rtos_mem_lo = 0xc1800000u, .rtos_mem_hi = 0xc6100000u,
         .dram_lo = 0x80000000u, .stream_page = 0x80000000u,
         .sensor_params_va = FW_SENSOR_PARAMS_VA,
+        .sensor_map = &sensor_map_imx410,
         .xqd_serial = "Z6II-XQD",
     },
     {
         .name = "z7ii", .camera = "Z 7II", .master_image = "eg1840_mas",
         .ram_base = 0x50000000ULL, .ram_size = 0xb0000000ULL,
         .ram_low_base = 0x40000000ULL, .ram_low_size = 0x00010000ULL,
-        .ring_mas = 0xb7cf0000ULL,
+        .ring_mas = 0xb7cf0000ULL, .sla_window_peer = 0xb0000000u,
+        .lli_mas_low_window = 0x08000000u,
         .rtos_mem_lo = 0xb1800000u, .rtos_mem_hi = 0xb5f00000u,
         .dram_lo = 0x50000000u, .stream_page = 0x40000000u,
         .sensor_params_va = FW_SENSOR_PARAMS_VA_Z7II,
+        .sensor_map = &sensor_map_z7ii,
         .xqd_serial = "Z7II-XQD",
     },
 };

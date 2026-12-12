@@ -49,6 +49,8 @@
  * One entry per machine type (z6ii.c); everything else is the same SoC.
  * Firmware addresses are for update 1.70 of each body.
  */
+struct SensorRegMap;
+
 typedef struct ExpeedModel {
     const char *name;           /* the machine type: "z6ii", "z7ii" */
     const char *camera;         /* "Z 6II", "Z 7II" */
@@ -56,10 +58,13 @@ typedef struct ExpeedModel {
     uint64_t ram_base, ram_size; /* the master's DRAM */
     uint64_t ram_low_base, ram_low_size; /* a second, small master DRAM block below it (0: none) */
     uint64_t ring_mas;          /* where the DualEngine ring sits on the master without a slave (0: none) */
+    uint32_t sla_window_peer;   /* the master address the slave's LLI window at 0x40000000 shows (256 MiB) */
+    uint32_t lli_mas_low_window; /* the size of the master's LLI DMA windows 0 and 1 (expeed6_lli.c) */
     uint32_t rtos_mem_lo, rtos_mem_hi; /* the RTOS's own data and pools: no DMA model writes there */
     uint32_t dram_lo;           /* the models take guest addresses below this for no DRAM */
     uint32_t stream_page;       /* the MIPU's stream page (1 MiB, no memory behind it) */
     uint32_t sensor_params_va;  /* the firmware's sensor parameter block (0: not known, models use defaults) */
+    const struct SensorRegMap *sensor_map; /* the sensor's exposure registers (sensor_model.c) */
     const char *xqd_serial;
 } ExpeedModel;
 

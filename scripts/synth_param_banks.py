@@ -109,10 +109,32 @@ SENSOR_BLOB = Record(
 
 # The Z 7II's blob (0x16e000 bytes) has the same kinds of tables at other offsets, found by
 # matching the code that reads each one in the Z 6II and Z 7II 1.70 images (docs/z7ii_addresses.md).
-# Its readout and command tables are laid out for the Z 7II's sensor and are not declared here.
+TIMING_Z7II = Record(  # the Z 6II's record with the offset 2 bytes later (read at +0xc)
+    0x10,
+    line_length=U16[2] @ 2,
+    lines=U16 @ 6,
+    width=U16 @ 8,
+    offset=U16 @ 0xC,
+)
+
 SENSOR_BLOB_Z7II = Record(
+    # 2 bytes later than the Z 6II's from +4 on; live view reads records 20 and 21
+    readout_mode=Record(0x50, width=U16 @ 0x12, height=U16 @ 0x1A)[32] @ 0xFA0,
     black_level=Record(12, level=U16 @ 6)[265] @ 0xAF440,
     version=U8 @ 0xBE014,  # the boot wants (version << 4 | next byte >> 4) in 0x150..0x15f
+    timing=TIMING_Z7II[4][15] @ 0xBE0C0,  # mode << 6 + rate << 4, 15 modes
+    # per ISO step, 4 bytes a step (two codes); mode 3 reads one entry at +0x2c, not indexed by
+    # step (0x1030539a, as the Z 6II's 0x103016b0 does at +0xa0)
+    gain_code=Record(4, code=U16[2] @ 0)[11] @ 0xBE480,
+    gain_code_2=Record(4, code=U16[2] @ 0) @ 0xBE4AC,
+    # register bytes the gain mode fill (0x103059ac.., Z 6II 0x10301cbe..) picks by gain code
+    # thresholds; left zero: their meaning on this sensor is not known
+    gain_mode_regs=U8[0x20][2] @ 0xBE4E0,
+    # per ISO step, 9 steps, then mode 3's one entry at +0x48; the blob's own tables follow
+    # (two halfwords at +0xbe6a8, a signed byte table at +0xbe6c0, Z 6II +0xce8a0)
+    channel_trim=Q12[4][10] @ 0xBE650,
+    mode_cmds=U8[0x220][15] @ 0xBF3B0,  # one sensor command set per readout mode (frame op 2)
+    mode_cmd_lengths=U16[2] @ 0xC13B0,
 )
 
 SENSOR_BLACK = 1008  # 14-bit; the sensor model's black level
@@ -151,6 +173,24 @@ GAIN_MODE_REGS = [  # the sensor's register bytes per gain mode
 ]
 # the drive mode (sensor register 0x0001) of mode sets 0..16: 0/1 the stills, 5 photo live view
 DRIVE_MODE = {0: 0, 1: 1, 2: 0, 3: 1, 4: 0, 5: 1, 11: 5, 12: 1, 15: 1}
+
+# The Z 7II: still readout 8344 x 5672 (active 8288 x 5520), from the firmware's size table at
+# 0x119815d8. The timing records are design values, not camera data: the Z 6II's line lengths and
+# offsets with the Z 7II's frame, 8344 pixels and the Z 6II's full-frame blanking (230 lines) over
+# 5672 rows, for every mode. The driver sets each frame's length itself from them (live view at
+# 24.9 s: 470 counts a line, 2556 lines, SHR 641, the 374-count offset as 5190 ns).
+STILL_Z7II = (8344, 5672)
+SENSOR_TIMING_Z7II = 4 * [(911, 5902, 8344, 532)] + 11 * [(470, 5902, 8344, 374)]
+# the stills' 2-line read and frame, as on the Z 6II, in records 0..7; live view's records 20 and
+# 21 stay zero (live view runs without them, and its readout size is not known)
+READOUT_SIZES_Z7II = 4 * [(8344, 2), STILL_Z7II]
+# per ISO step: the step table 0x12062b0c holds 13, 15, 18 .. 36 thirds of an EV over ISO 3.125,
+# that is ISO 64, 100, 200 .. 12800; ISO 64 is unity gain (sensor_model.c), G = ISO / 64
+GAIN_LAW_Z7II = [iso / 64 for iso in (64, 100, 200, 400, 800, 1600, 3200, 6400, 12800)]
+# the drive mode of the Z 7II's mode sets: 0..3 are the stills (frame ops 10, 11 pick set 0 or 1
+# by mode, as ops 8, 9 do for the Z 6II's 0..5), 8 is photo live view (sent at 10.1 s and after
+# a release; the Z 6II's 11), 1 the still the release sends (the Z 6II's 5)
+DRIVE_MODE_Z7II = {0: 0, 1: 1, 2: 0, 3: 1, 8: 5}
 
 
 def sensor_write(reg, value):
@@ -235,9 +275,24 @@ def declared(body="z6ii"):
         ),
     }
     if body == "z7ii":
+        codes7 = [{"code": (gain_code(g), gain_code(g))} for g in GAIN_LAW_Z7II]
+        trims7 = [4 * [gain_trim(g)] for g in GAIN_LAW_Z7II]
         regions[0x50] = (
             SENSOR_BLOB_Z7II,
-            dict(black_level=265 * [{"level": SENSOR_BLACK}], version=0x15),
+            dict(
+                readout_mode=[{"width": w, "height": h} for w, h in READOUT_SIZES_Z7II],
+                black_level=265 * [{"level": SENSOR_BLACK}],
+                version=0x15,
+                timing=[
+                    4 * [{"line_length": (h, h), "lines": v, "width": w, "offset": o}]
+                    for h, v, w, o in SENSOR_TIMING_Z7II
+                ],
+                gain_code=codes7,
+                gain_code_2=codes7[0],
+                channel_trim=trims7 + [4 * [1.0]],
+                mode_cmds={i: sensor_write(0x0001, d) for i, d in DRIVE_MODE_Z7II.items()},
+                mode_cmd_lengths=(4, 0),
+            ),
         )
     return regions
 

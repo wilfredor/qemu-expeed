@@ -68,6 +68,8 @@ Consequences for the machine model (`-M z7ii`, see [The Z 7II machine](z7ii.md))
 | `expeed6.c` `RTOS_MEM_HI` | 0xc6100000 | 0xb5f00000 | found | start of scatter entry 3 in both images; the boot code's pair at 0x10020384 is {0xc2be0000, 0xc6100000} on the Z 6II and {0xb2c00000, 0xb5f00000} on the Z 7II; at 22 s all 271 non-zero exinf values of the 275 tasks lie in 0xb1800000..0xb5f00000 |
 | `z6ii.h` master DRAM | 0x80100000, 0x7ff00000 | 0x50000000, 0xb0000000 (+ 0x40000000, 0x10000) | found | boot writes, scatter table, MMU table |
 | `expeed6_lli.c` master window | slave 0xc0000000 at 0x40000000 | same | found | master reads of the slave's 0xc60f0000/0xc60fff00 regions at 0x460f0000/0x460fff00 |
+| `expeed6_lli.c` slave window (`sla_window_peer`) | master 0xc0000000 at 0x40000000 | master 0xb0000000 | found | slave window tables (Z 6II 0x10870bd8, Z 7II 0x1087100c): {0x10000000, 0x40000000, peer, 1}, the next word the ring (0xc7ef0000, 0xb7cf0000); at run time the Z 7II slave reads the card request at 0x47cf0000 (10.2220 s), the Z 6II slave at 0x47ef0000 |
+| `expeed6_lli.c` master DMA windows 0..3 (`lli_mas_low_window`) | bus 0, 0x04000000, 0x08000000, 0x10000000 | bus 0, 0x08000000, 0x10000000, 0x18000000 | found | master window tables (Z 6II 0x1244c0c4, Z 7II 0x12444444): first block {0x08000000 / 0x10000000, bus 0, 0x8c000000 / 0xe0000000}, second {0x10000000, bus 0x08000000 / 0x10000000, 0x80000000}; at run time the windows get 0x8c000/0x90000 (Z 6II) and 0xe0000/0xe8000 (Z 7II), 64 and 128 MiB apart; the still's slave half goes to bus 0x0bb15cc0 (Z 6II, window 2) and 0x12d0b080 (Z 7II, window 2) |
 | `drive_poweron.py` `CODE` | 0xd0000000 | 0x1001fc00 | found | the boot block's tail; executable in the MMU table, zero in the emulated flash |
 | `drive_poweron.py` `IDLE`, `IDLE_REENTER` | 0x10107074, 0x10107060 | same | same | idle loop disassembled; the master check words match, the slave's differ |
 | `idle-wfi.patch` | 0x10107090 | same | same | |
@@ -76,7 +78,7 @@ Consequences for the machine model (`-M z7ii`, see [The Z 7II machine](z7ii.md))
 | `drive_poweron.py` `DEVICE_STATE_OBJ` | 0xc1818be0 | 0xb1818bd0 | found | literal in its wrappers; the method table and the callback at +0xbc match |
 | T-Kernel calls in `programs/z6ii/z6ii.h` | 0x101044a4..0x101049f0 | same | same | each stub's function code checked |
 | `Z6II_KNL_TCB_TABLE`, `MAX_TSKID`, stride | 0xc18ad81c, 0xc18ad820, 0xd8 | 0xb18ad81c, 0xb18ad820, 0xd8 | found | kernel code loads both and indexes by 0xd8; at run time 0xb2c33008 and 0x200, id 0x01000000+n at +0x08, state in byte +0x2b, name at +0xcc |
-| `FW_SENSOR_PARAMS_VA` | 0xc18a7694 | 0xb18a769c | found | literal in 7 places of the Z 7II sensor driver; at 21 s it holds the Z 6II block's leading fields (0x0200000b, 0xc0, .., 0x6689 at +0x30, 0x23c at +0x60, 0x1cd7 at +0x68); the timing fields +0x94..+0xd0 the model reads stay 0 |
+| `FW_SENSOR_PARAMS_VA` | 0xc18a7694 | 0xb18a769c | found | literal in 7 places of the Z 7II sensor driver; at 21 s it holds the Z 6II block's leading fields (0x0200000b, 0xc0, .., 0x6689 at +0x30, 0x23c at +0x60, 0x1cd7 at +0x68); with the blob's timing and gain tables the fields the model reads are set (24.9 s: +0x94 = 2556, +0x9c = 470, +0xa0 = 5190, +0xac = 641) |
 | `mipu_model.h` stream page | 0x80000000..0x800fffff | 0x40000000..0x400fffff | found | the MIPU's stream registers +0x488..+0x4a4 hold 0x40000000/0x40008000 (Z 6II 0x80000000/0x80008000); the MMU maps that MiB as device memory |
 | `iip_model.c`, `expeed6_mipu.c` DRAM floor | 0x80000000 | 0x50000000 | found | master DRAM start above |
 | `RING_MAS` | 0xc7ef0000 | 0xb7cf0000 | found | scatter entry 14, the 0xc618-byte zero-filled block, in both images; the scatter table copy at 0x100340e4 names it in each |
@@ -89,12 +91,17 @@ Consequences for the machine model (`-M z7ii`, see [The Z 7II machine](z7ii.md))
 | sensor frame builder (per-frame register commands) | 0x102fae98 | 0x102fe1ea | found | same block offsets read for each register (see the register map in [The Z 7II machine](z7ii.md)); r1 = 0xb18a769c at run time (11.6 s) |
 | sensor command set sender (blob frames, lengths list ending in 0) | 0x10302588 | 0x1030621e | found | identical loop; called from 0x102fe442, 0x102fe4fa, 0x102fe5e8, 0x102fe6a4 |
 | release controller, its "allowed" query | 0x1022c28a, 0x10229c96 | 0x1022c40e, 0x10229e1a | found | same code; coverage after a full press diverges at the query's result |
-| release "allowed" flag | 0xc1869788 | 0xb1869878 | found | literal at 0x10229d0c / 0x10229e90 minus 0x28; 1 on the Z 6II, 0 on the Z 7II at 24.9 s |
-| release blocking set, mask (bit set descriptors) | 0xc18697a8, 0xc18697b0 | 0xb1869898, 0xb18698a0 | found | {124, words}; Z 7II has bits 0x2e and 0x61 set that the Z 6II has clear |
+| release "allowed" flag | 0xc1869788 | 0xb1869878 | found | literal at 0x10229d0c / 0x10229e90 minus 0x28; 1 on both at 24.9 s (0 on the Z 7II before the slave window fix) |
+| release blocking set, mask (bit set descriptors) | 0xc18697a8, 0xc18697b0 | 0xb1869898, 0xb18698a0 | found | {124, words}; at 24.9 s the words are {0, 0x000a0000, 0, 0} on both (before the slave window fix the Z 7II also had bits 0x2e and 0x61) |
 | condition set/clear | 0x102273c2 | 0x10227542 | found | called with 0x2e from 0x10225efa (Z 6II 0x10225d88) and 0x61 from 0x102264d2 (Z 6II 0x10226362) |
-| remaining-shot property record (id 0x105, key 0x2f24) | 0xc1878180 | 0xb1878270 | found | Z 6II value 0x78 (120) from 10.2126 s, Z 7II 0 |
+| remaining-shot property record (id 0x105, key 0x2f24) | 0xc1878180 | 0xb1878270 | found | Z 6II value 0x78 (120) from 10.2126 s, Z 7II 0x43 (67) from 11 s (0 before the slave window fix) |
 | card slot readiness check | 0x104992f4 | 0x104969d4 | found | identical; the two slot object pointers at 0xc189db04 / 0xb189dae4 |
-| slot probe, request to the card task | 0x104969c4, 0x10485792 | 0x104940a4, 0x10482e72 | found | identical; the Z 7II request for the second slot is never handled (handler 0x10482bfc, Z 6II 0x1048551c) |
+| slot probe, request to the card task | 0x104969c4, 0x10485792 | 0x104940a4, 0x10482e72 | found | identical; handled (handler 0x10482bfc, Z 6II 0x1048551c) once the slave's LLI window is per body |
+| card task: slot request to the slave, reply handler | 0x1048591c, 0x1048551c | 0x10482ffc, 0x10482bfc | found | first 16 instructions identical; request {4, 1} sends module 8, command 3 to the slave; the reply 0x42070001 runs the handler (Z 7II 10.22295 s) |
+| inter-engine message send, master router | 0x1038aa6e, 0x1038a9f4 | 0x10388666, 0x103885ec | found | byte +4 of a message is the module (8: the card task); slave router Z 6II 0x10067768, Z 7II 0x10067760 |
+| sensor frame op/mode table | 0x120734a0 (17 modes) | 0x12062b30 (15 modes) | found | 22 ops a row; op 2 (mode command set) and op 3 index the set by mode; ops 8, 9 (Z 6II) and 10, 11 (Z 7II) give 0/1 for the still modes |
+| gain table fill, gain to block | 0x103016b0, 0x1030177e | 0x1030539a, 0x10305468 | found | same code with the table offsets and stride changed (Z 6II +0xce540 stride 0x10, +0xce830; Z 7II +0xbe480 stride 4, +0xbe650; mode 3 at +0xa0/+0x2c and +0x48) |
+| ISO step table (thirds of an EV over ISO 3.125) | 0x1207347c: 15..39 (ISO 100..25600) | 0x12062b0c: 13, 15..36 (ISO 64, 100..12800) | found | read by the gain-to-block functions above (`ldr r1, [r0, r5, lsl #2]`) |
 | task groups (`z6ii_task_groups.h`) | 114 values | 77 by code context | likely | see below |
 
 Task groups: the Z 6II values were grouped by address and each group shifted to match the Z 7II
@@ -130,14 +137,17 @@ code that reads each table, Z 6II against Z 7II:
 |---|---|---|---|---|
 | version, `(b0 << 4 \| b1 >> 4)` | +0xce014 (accepts 0x150..0x15f) | +0xbe014 (accepts 0x150..0x15f) | 0x10302048, 0x10305dac | yes, 0x15 |
 | black levels: mode * 33 * 12 + index * 12, level at +6 | +0xc8e00 | +0xaf440 | 0x102fe43c, 0x10301b56 | yes, `SENSOR_BLACK` |
-| timing: mode << 6 + rate << 4, field +2 | +0xce180 | +0xbe0c0 | 0x10301e84, 0x10305bf4 | no |
-| gain codes | +0xce540, stride 0x10 | +0xbe480, stride 4 | 0x103016c2, 0x103053ac | no |
-| second gain table | +0xce5e0 | +0xbe4ac | same functions | no |
-| channel trims, stride 8 | +0xce830 | +0xbe650 | same functions | no |
+| timing: mode << 6 + rate << 4, line length +2, lines +6, width +8, offset +0xa (Z 6II) / +0xc (Z 7II) | +0xce180 | +0xbe0c0 | 0x10301e84, 0x10305bf4 | yes, design values |
+| gain codes | +0xce540, stride 0x10 | +0xbe480, stride 4 | 0x103016c2, 0x103053ac | yes, ISO 64..12800 |
+| mode 3's gain entry (one, not indexed by step) | +0xce5e0 | +0xbe4ac | same functions | yes, ISO 64 |
+| channel trims, stride 8 | +0xce830 (mode 3's entry +0xce878) | +0xbe650 (mode 3's entry +0xbe698) | same functions | yes, 9 steps and mode 3's entry |
+| four signed byte adjustments, a pointer the exposure code sets in some cases (else none) | +0xce8a0 | +0xbe6c0 | 0x102fd2a8, 0x10300a96 | no (zero) |
+| gain mode bytes | +0xce6a0 (3 x 0x20) | +0xbe4e0, +0xbe500 | 0x10301cbe.., 0x103059ac.. | declared, zero |
 | two halfwords after the trims | +0xce888, +0xce88a | +0xbe6a8, +0xbe6aa | same functions | no |
-| readout modes, stride 0x50 | +0xea0 | +0xfa0 | 0x10302348, 0x1030604a | no |
-| command sets sent by 0x102fe574 (32-byte records, lengths list) | not matched (the synthetic mode commands are at +0xcf770, lengths +0xd1b70) | +0xcadd0, +0xcd9a0 | 0x102fe574 (Z 7II) | no |
-| other command sets (literal table 0x102fe510..0x102fe570) | | +0xbf180..+0xcad90 | 0x102fe1ea | no |
+| readout modes, stride 0x50 | +0xea0 | +0xfa0 | 0x10302348, 0x1030604a | yes, records 0..7 |
+| mode command sets (frame op 2), 0x200 / 0x220 bytes a mode, shared lengths list | +0xcf770, +0xd1b70 | +0xbf3b0, +0xc13b0 | 0x102faf18, 0x102fe270 | yes, register 0x0001 |
+| command sets sent by 0x102fe574 (32-byte records, lengths list) | not matched | +0xcadd0, +0xcd9a0 | 0x102fe574 (Z 7II) | no |
+| other command sets (literal table 0x102fe510..0x102fe570) | | +0xbf180, +0xbf280 (lengths +0xbf2b0), +0xc18b0.. | 0x102fe1ea | no |
 
 In the readout mode records the fields from +4 on are 2 bytes later on the Z 7II (width at
 +0x12, height at +0x1a). The gain code to gain conversion is the same on both. The mode
@@ -145,7 +155,11 @@ command sets the Z 6II sends from the blob (0x10302588) come on the Z 7II from l
 in the code (0x102fe510.., 0x102fe9c4..0x102fe9d0) through 0x1030621e.
 
 Live view reads readout records 20 and 21 on the Z 7II (22 and 23 on the Z 6II, run-time
-read watch to 18 s); after a full press the Z 6II reads none of the readout records. The
+read watch to 18 s); after a full press the Z 6II reads none of the readout records.
+Op 3 of the Z 7II frame builder sends register 0x0004 as byte 7 of the mode's command set
+(blob +0xbf3b7 + mode * 0x220) masked with 0xe0, then SHR to 0x0007/0x0008. At run time the
+Z 7II sends mode sets 8 (10.1 s, 12.0 s: live view), 11 (11.8 s) and 1 (the release); the
+Z 6II 11, 13 and 5 at the same points. The
 firmware's own size tables (Z 6II 0x11991f2c, Z 7II 0x119815d8) pair 6104 x 4222 and 6064 x 4040
 on the Z 6II with 8344 x 5672 and 8288 x 5520 on the Z 7II.
 

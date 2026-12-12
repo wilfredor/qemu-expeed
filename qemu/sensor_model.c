@@ -73,14 +73,46 @@ void sensor_readout(const SensorScene *sc, uint32_t in_w, uint32_t in_h, uint32_
     }
 }
 
-int sensor_exposure(const uint8_t *reg, uint32_t v, uint32_t h, uint32_t ofs_ns, SensorExposure *out)
+/*
+ * The Z 6II's IMX410: drive mode 0x0001 (from the mode command sets), SHR 0x0005/0x0006, the gain
+ * codes 0x003d, 0x003f, 0x0047, 0x0049, conversion gain 0x05e1.
+ */
+const SensorRegMap sensor_map_imx410 = {
+    .still_reg = 0x0001,
+    .shr_reg = 0x0005,
+    .gain_regs = { 0x3d, 0x3f, 0x47, 0x49 },
+    .hcg_reg = 0x05e1,
+    .g_iso100 = SENSOR_G_ISO100,
+    .hcg = SENSOR_HCG,
+    .dirty = { { 0x0005, 0x0006 }, { 0x003d, 0x004a }, { 0x05e1, 0x05e1 } },
+};
+
+/*
+ * The Z 7II's sensor, as its frame builder (0x102fe1ea) writes it: 0x0003/0x0004, then SHR at
+ * 0x0007/0x0008; the gain codes at 0x001d..0x0020 and 0x0893..0x0896 (block +0xb4, +0xb6, +0xb8,
+ * +0xba). Register 0x0001 is the drive mode the synthetic mode command sets write, as on the
+ * Z 6II. No register stands for the conversion gain: the block field the Z 6II sends to 0x05e1
+ * (+0xbc) goes to 0x059c, and the synthetic blob leaves the gain mode tables zero. ISO 64 is unity
+ * gain (the step table 0x12062b0c starts at ISO 64).
+ */
+const SensorRegMap sensor_map_z7ii = {
+    .still_reg = 0x0001,
+    .shr_reg = 0x0007,
+    .gain_regs = { 0x1d, 0x1f, 0x893, 0x895 },
+    .hcg_reg = 0,
+    .g_iso100 = 100.0 / 64.0,
+    .hcg = 1.0,
+    .dirty = { { 0x0007, 0x0008 }, { 0x001d, 0x0020 }, { 0x0893, 0x0896 } },
+};
+
+int sensor_exposure(const SensorRegMap *map, const uint8_t *reg, uint32_t v, uint32_t h, uint32_t ofs_ns,
+                    SensorExposure *out)
 {
-    static const uint16_t gain_regs[4] = { 0x3d, 0x3f, 0x47, 0x49 };
-    const unsigned shr = (reg[5] | reg[6] << 8) & 0x3fff;
+    const unsigned shr = (reg[map->shr_reg] | reg[map->shr_reg + 1] << 8) & 0x3fff;
     double g = 0;
     int n = 0;
     for (int k = 0; k < 4; k++) {
-        const unsigned code = (reg[gain_regs[k]] | reg[gain_regs[k] + 1] << 8) & 0xfff;
+        const unsigned code = (reg[map->gain_regs[k]] | reg[map->gain_regs[k] + 1] << 8) & 0xfff;
         if (code < 4095) {
             g += 4095.0 / (4095 - code);
             n++;
@@ -92,7 +124,7 @@ int sensor_exposure(const uint8_t *reg, uint32_t v, uint32_t h, uint32_t ofs_ns,
     out->shr = shr;
     out->t_s = (double)(v - 2 * shr) * h / 72e6 + ofs_ns * 1e-9;
     out->gain = g / n;
-    out->hcg = reg[0x05e1] == 3;
-    out->sens = out->t_s * out->gain * (out->hcg ? SENSOR_HCG : 1.0) / SENSOR_G_ISO100;
+    out->hcg = map->hcg_reg && reg[map->hcg_reg] == 3;
+    out->sens = out->t_s * out->gain * (out->hcg ? map->hcg : 1.0) / map->g_iso100;
     return 0;
 }
