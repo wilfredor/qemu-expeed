@@ -11,8 +11,66 @@
 > [please contact the lead author here](mailto:legal@arnebaeyens.com).
 
 > [!NOTE]
-> NIKON, EXPEED, Picture Controls, VR, NEF and Z 6II
+> NIKON, EXPEED, Picture Controls, VR, NEF, Z 6II and Z 7II
 > are trademarks or registered trademarks of Nikon Corporation.
+
+## Z 7II support (this fork)
+This repository is a fork of
+[abaeyens/qemu-expeed](https://github.com/abaeyens/qemu-expeed) by Arne Baeyens;
+the branch `z7ii` adds a machine for the Nikon Z 7II.
+Everything below this section is the upstream README,
+and the upstream project, its documentation and its licence apply unchanged.
+
+What the `z7ii` machine (`-M z7ii`) does:
+- It runs the Z 7II firmware update C 1.70 (`Z7_2_0170.bin`, master `eg1840_mas_01700`,
+  slave `eg1840_sla_01700`) on the same device models as the `z6ii` machine,
+  with the Z 7II memory map and the firmware addresses that differ between the two bodies.
+- It boots from reset to live view with the shooting screen,
+  auto exposure sets shutter speed and ISO,
+  and a shutter press writes `DCIM/100NZ7_2/DSC_0001.JPG` (8256 x 5504),
+  or a NEF (8288 x 5520, 14 bits, lossless compressed)
+  with `QUALITY=raw`, or both with `QUALITY=raw+jpeg`
+  (option of `scripts/emu/run_emulator.sh`: `jpeg`, `raw` or `raw+jpeg`).
+- The sensor data is synthetic: the sensor model takes its scene from a NEF given by the user (`NEF=`)
+  and scales it by the exposure the firmware programs.
+  The pictures therefore show that scene, not what a real Z 7II sensor would record.
+- The build and the scripts also run natively on macOS
+  (tested on Apple Silicon, macOS 15, Homebrew), with no Docker or Linux VM.
+- The `z6ii` machine is unchanged:
+  both machines share the source files through a table of bodies,
+  and with `MODEL` unset the scripts run the Z 6II as before.
+
+As for the Z 6II, the firmware is not included and must not be redistributed:
+download `Z7_2_0170.bin` from Nikon yourself.
+To run it (macOS commands; on Linux use `gtk` in place of `cocoa`):
+```sh
+python3 scripts/unpack_fw_update.py --model z7ii [--firmware-cs PATH/Firmware.cs] -o out Z7_2_0170.bin
+NEF=PATH/TO/a_Z7II_picture.NEF
+# the firmware's default settings, once
+NEF=$NEF MODEL=z7ii QEMU=qemu-9.1.0/build/qemu-system-arm scripts/emu/default_settings.sh
+# boot, power on, and keep the window
+NEF=$NEF MODEL=z7ii QEMU=qemu-9.1.0/build/qemu-system-arm scripts/emu/run_emulator.sh cocoa
+# the same, saving a NEF on shutter release
+NEF=$NEF MODEL=z7ii QUALITY=raw QEMU=qemu-9.1.0/build/qemu-system-arm scripts/emu/run_emulator.sh cocoa
+```
+The macOS build (Homebrew packages, QEMU 9.1.0 source tree, `QEMU_PYTHON`)
+and the memory card image on macOS are described in [docs/z7ii.md](docs/z7ii.md).
+
+Known open items (details in [docs/z7ii.md](docs/z7ii.md#open-differences)):
+- with JPEG Normal, one JPEG codec job is cut to its destination buffer
+  (the file still decodes; Fine and NEF alone are not affected);
+- the sensor model takes the exposure from the shutter and gain registers only;
+  the gain mode registers are sent as zero and not read,
+  and the live view readout records of the synthetic sensor blob are zero;
+- the contents of some parameter bank regions are the Z 6II's;
+  regions 0x23 and 0x24 differ in a few fields;
+- without the slave, the master's writes into 0x40010000..0x4013a2dc are not explained;
+- the headers in `programs/` still hold the Z 6II values, and DOOM is not ported to the Z 7II;
+- on the `z6ii` machine, `QUALITY=raw` (NEF only) does not reach live view;
+  `raw+jpeg` works.
+
+Documentation of this fork: [docs/z7ii.md](docs/z7ii.md) (status, milestones, build and run)
+and [docs/z7ii_addresses.md](docs/z7ii_addresses.md) (where each Z 7II address comes from).
 
 A QEMU emulator of the Nikon Z 6II digital camera
 and its dual Expeed 6 SoC processors,
@@ -161,13 +219,6 @@ Steps:
    The virtual speaker output gets saved in `out/doom.wav`.
 
 To run DOOM on a real camera, please see [this guide](docs/run_doom_on_camera.md).
-
-
-## Nikon Z 7II
-The machine `z7ii` (`-M z7ii`) runs the Z 7II's firmware C 1.70 on the same models,
-and the build and the scripts also work natively on macOS.
-It boots to the shooting screen, then stops at an error dialog.
-See [docs/z7ii.md](docs/z7ii.md) for how to unpack, build and run it, and for its status.
 
 
 ## Documentation
