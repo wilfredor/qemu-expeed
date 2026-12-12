@@ -43,6 +43,26 @@
 
 #define NUM_CPU 2
 
+/*
+ * What differs between the camera bodies built around two Expeed 6:
+ * the master's memory map and the few firmware addresses the models peek at.
+ * One entry per machine type (z6ii.c); everything else is the same SoC.
+ * Firmware addresses are for update 1.70 of each body.
+ */
+typedef struct ExpeedModel {
+    const char *name;           /* the machine type: "z6ii", "z7ii" */
+    const char *camera;         /* "Z 6II", "Z 7II" */
+    const char *master_image;   /* the update's master component: "eg1850_mas", "eg1840_mas" */
+    uint64_t ram_base, ram_size; /* the master's DRAM */
+    uint64_t ram_low_base, ram_low_size; /* a second, small master DRAM block below it (0: none) */
+    uint64_t ring_mas;          /* where the DualEngine ring sits on the master without a slave (0: none) */
+    uint32_t rtos_mem_lo, rtos_mem_hi; /* the RTOS's own data and pools: no DMA model writes there */
+    uint32_t sensor_params_va;  /* the firmware's sensor parameter block (0: not known, models use defaults) */
+    const char *xqd_serial;
+} ExpeedModel;
+
+extern const ExpeedModel *expeed_model;
+
 typedef struct Expeed6State {
     ARMCPU *cpu[NUM_CPU];
     int64_t sec_timer_ns[NUM_CPU], pmu_timer_ns[NUM_CPU];

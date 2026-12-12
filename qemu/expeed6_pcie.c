@@ -336,7 +336,7 @@ void expeed6_install_xqd(Expeed6PcieHost *h, const char *path)
     QemuOpts *o = drive_add(IF_NONE, -1, path, "format=raw,id=expeed6-xqd");
     DriveInfo *di = drive_new(o, IF_NONE, &error_fatal);
     DeviceState *nvme = qdev_new("nvme");
-    qdev_prop_set_string(nvme, "serial", "Z6II-XQD");
+    qdev_prop_set_string(nvme, "serial", expeed_model->xqd_serial);
     h->blk = blk_by_legacy_dinfo(di);
     h->msi_timer = timer_new_us(QEMU_CLOCK_VIRTUAL, npcie_msi_deliver, h);
     qdev_prop_set_drive_err(nvme, "drive", h->blk, &error_fatal);

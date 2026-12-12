@@ -32,10 +32,47 @@ LOAD_BASE = 0x10020000  # the image's address = its file offset + this
 ENDM = 0x4D444E45  # "ENDM", the terminator word of a bank
 FIRMWARE_LO, FIRMWARE_HI = 0x10000000, 0x12960000  # boot block + image: never a parameter bank
 
-CRT_FILE, CRT_VA = 0x2381C14, 0xC1800000  # the initialised-data segment the loader copies
-HOLDERS_VA, HOLDER_STRIDE = 0xC185E5FC, 0x2C
-DESCS_VA, DESC_STRIDE, DESC_COUNT = 0xC185EBA8, 0x1C, 0x51
-HOLDER_COUNT = (DESCS_VA - HOLDERS_VA) // HOLDER_STRIDE  # 33: the descriptors follow the holders
+HOLDER_STRIDE, DESC_STRIDE = 0x2C, 0x1C
+
+
+@dataclass(frozen=True)
+class Model:
+    """Where one body's 1.70 master image keeps the tables (docs/z7ii_addresses.md for the Z 7II)."""
+
+    name: str
+    crt_file: int  # the initialised-data segment the loader copies: its file offset
+    crt_va: int  # ... and its address
+    holders_va: int
+    descs_va: int
+    desc_count: int
+
+    @property
+    def holder_count(self):
+        return (self.descs_va - self.holders_va) // HOLDER_STRIDE  # 33: the descriptors follow the holders
+
+    def va_to_file(self, va):
+        return self.crt_file + va - self.crt_va
+
+
+MODELS = {
+    "z6ii": Model("z6ii", 0x2381C14, 0xC1800000, 0xC185E5FC, 0xC185EBA8, 0x51),
+    "z7ii": Model("z7ii", 0x2379F94, 0xB1800000, 0xB185E5C4, 0xB185EB70, 0x51),
+}
+
+# the Z 6II values, under their old names
+CRT_FILE, CRT_VA = MODELS["z6ii"].crt_file, MODELS["z6ii"].crt_va
+HOLDERS_VA, DESCS_VA, DESC_COUNT = MODELS["z6ii"].holders_va, MODELS["z6ii"].descs_va, 0x51
+HOLDER_COUNT = MODELS["z6ii"].holder_count
+
+
+def detect_model(image):
+    """The body whose holder table the master image carries (holder 2 is the image itself)."""
+    for m in MODELS.values():
+        off = m.va_to_file(m.holders_va) + 2 * HOLDER_STRIDE
+        if len(image) >= m.va_to_file(m.descs_va) + DESC_STRIDE * m.desc_count and \
+                struct.unpack_from("<I", image, off)[0] == LOAD_BASE:
+            return m
+    raise ValueError("no holder table of a known body (Z 6II, Z 7II 1.70): not a master image?")
 
 
 @dataclass(frozen=True)
@@ -81,23 +118,23 @@ class Bank:
 class Layout:
     holders: dict  # index -> Holder, only those with a bank and a size
     regions: dict  # id -> Region
+    model: Model = MODELS["z6ii"]
 
     @classmethod
     def from_image(cls, image):
+        model = detect_model(image)
+
         def table(va, stride, count):
-            off = CRT_FILE + va - CRT_VA
+            off = model.va_to_file(va)
             return [image[off + i * stride : off + (i + 1) * stride] for i in range(count)]
 
-        if len(image) < CRT_FILE + DESCS_VA - CRT_VA + DESC_STRIDE * DESC_COUNT:
-            raise ValueError(f"{len(image):#x} bytes: too short for the Z6II master image")
-        records = table(HOLDERS_VA, HOLDER_STRIDE, HOLDER_COUNT)
-        if struct.unpack_from("<I", records[2])[0] != LOAD_BASE:  # holder 2 is the image itself
-            raise ValueError(f"no holder table at {HOLDERS_VA:#x}: not the Z6II master image?")
+        records = table(model.holders_va, HOLDER_STRIDE, model.holder_count)
         holders = [Holder.unpack(i, r) for i, r in enumerate(records)]
-        regions = [Region.unpack(r) for r in table(DESCS_VA, DESC_STRIDE, DESC_COUNT)]
+        regions = [Region.unpack(r) for r in table(model.descs_va, DESC_STRIDE, model.desc_count)]
         return cls(
             {h.index: h for h in holders if h.banks and h.size},
             {r.id: r for r in regions if r.id},
+            model,
         )
 
     def banks(self):

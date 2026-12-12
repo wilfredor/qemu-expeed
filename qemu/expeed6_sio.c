@@ -200,6 +200,16 @@ static uint64_t exmcu_read(void *opaque, hwaddr off, unsigned size)
                     s->rq_tail++;
                     g_free(data);
                 } else {
+                    static GHashTable *missing;
+                    const uint16_t op = s->tx[0] & 0xffff;
+                    if (!missing) {
+                        missing = g_hash_table_new(g_direct_hash, g_direct_equal);
+                    }
+                    if (!g_hash_table_contains(missing, GUINT_TO_POINTER(op))) {
+                        g_hash_table_add(missing, GUINT_TO_POINTER(op));
+                        qemu_log_mask(LOG_UNIMP, "expeed6.exmcu: no reply for request %04x (%s), not answered\n",
+                                      op, path);
+                    }
                     g_free(data);
                 }
                 g_free(path);

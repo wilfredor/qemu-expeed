@@ -10,4 +10,6 @@
 Introduction <self>
 run_doom_on_camera
 image_processing_pipeline
+z7ii
+z7ii_addresses
 ```

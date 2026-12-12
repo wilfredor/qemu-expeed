@@ -12,6 +12,7 @@
 #   NEF            the raw picture the sensor sees
 #   SETTINGS_DUMP  write the user settings region from this settings-store dump
 #   SETTINGS       with SETTINGS_DUMP: KEY=VALUE settings stored over it, space-separated
+#   MODEL          the body: z6ii (default) or z7ii, its images out/eg1850_* or out/eg1840_*
 
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,21 +23,36 @@ shift $(( $# > 2 ? 2 : $# ))
 mkdir -p "$OUT"
 cd "$ROOT"
 
+MODEL="${MODEL:-z6ii}"
+case "$MODEL" in
+    z6ii) EG=eg1850; FW_FILE=Z6_2_0170.bin ;;
+    z7ii) EG=eg1840; FW_FILE=Z7_2_0170.bin ;;
+    *) echo "run_emulator.sh: MODEL=$MODEL: want z6ii or z7ii" >&2; exit 1 ;;
+esac
+export EXPEED_MACHINE="$MODEL"
+UNPACK_HINT="run scripts/unpack_fw_update.py --model $MODEL $FW_FILE"
+
 # The status fields the mock Ex MCU reports in every status block
 STATUS_FIELDS=(0x39=01)
 DEFAULT_DUMP=out/default_settings_store.bin
+[ "$MODEL" = z6ii ] || DEFAULT_DUMP=out/default_settings_store_$MODEL.bin
 CLOCK_SETTINGS="0x3700=hex:ea0701010c0000000000 0x3701=3 0x0508=0"
 export SETTINGS_DUMP="${SETTINGS_DUMP-$DEFAULT_DUMP}"
 if [ -n "$SETTINGS_DUMP" ]; then
     if [ ! -f "$SETTINGS_DUMP" ]; then
         echo "run_emulator.sh: no settings dump at $SETTINGS_DUMP" >&2
         if [ "$SETTINGS_DUMP" = "$DEFAULT_DUMP" ]; then
-            echo "  make it once with: scripts/emu/default_settings.sh" >&2
+            echo "  make it once with: MODEL=$MODEL scripts/emu/default_settings.sh" >&2
         fi
         echo "  (or SETTINGS_DUMP= to boot with the firmware's default settings)" >&2
         exit 1
     fi
-    SETTINGS="${SETTINGS-$CLOCK_SETTINGS 0x1701=3 0x057a=1 0x0205=0xa8 0x0208=0xe0 0x020c=0xa8 0x0c08=0xe0 0x0c07=0 0x0525=6 0x050f=3 0x0c02=5 0x4805=5 0x0303=1 0x0306=1}"
+    if [ "$MODEL" = z6ii ]; then
+        SETTINGS="${SETTINGS-$CLOCK_SETTINGS 0x1701=3 0x057a=1 0x0205=0xa8 0x0208=0xe0 0x020c=0xa8 0x0c08=0xe0 0x0c07=0 0x0525=6 0x050f=3 0x0c02=5 0x4805=5 0x0303=1 0x0306=1}"
+    else
+        # the Z 6II's InfoData keys are not checked against the other bodies' firmware: none by default
+        SETTINGS="${SETTINGS-}"
+    fi
     STATUS_FIELDS+=(0x0f=03)
 fi
 FIELD_ARGS=()
@@ -47,11 +63,11 @@ export Z6II_EXMCU_REPLY_DIR="${Z6II_EXMCU_REPLY_DIR:-$OUT/exmcu}"
 
 # The flash image the machine boots, assembled for this session:
 # the firmware image, the parameter banks and, with SETTINGS_DUMP, the user settings region
-if [ ! -f out/eg1850_mas_01700 ]; then
-    echo "run_emulator.sh: no firmware image at out/eg1850_mas_01700 -- run scripts/unpack_fw_update.py Z6_2_0170.bin" >&2
+if [ ! -f out/${EG}_mas_01700 ]; then
+    echo "run_emulator.sh: no firmware image at out/${EG}_mas_01700 -- $UNPACK_HINT" >&2
     exit 1
 fi
-FLASH_ARGS=(--image out/eg1850_mas_01700 -o "$OUT/flash.img")
+FLASH_ARGS=(--image out/${EG}_mas_01700 -o "$OUT/flash.img")
 if [ -n "$SETTINGS_DUMP" ]; then
     FLASH_ARGS+=(--settings-dump "$SETTINGS_DUMP")
     for kv in ${SETTINGS:-}; do FLASH_ARGS+=(--setting "$kv"); done
@@ -78,12 +94,12 @@ VTIME_DEFAULT=3
 SLAVE_DEFAULT=1
 [ "${REC:-0}" = 1 ] && SLAVE_DEFAULT=0
 if [ "${SLAVE:-$SLAVE_DEFAULT}" = 1 ]; then
-    if [ ! -f out/eg1850_sla_01700 ]; then
-        echo "run_emulator.sh: no slave image at out/eg1850_sla_01700 -- run scripts/unpack_fw_update.py Z6_2_0170.bin" >&2
+    if [ ! -f out/${EG}_sla_01700 ]; then
+        echo "run_emulator.sh: no slave image at out/${EG}_sla_01700 -- $UNPACK_HINT" >&2
         echo "  (or SLAVE=0)" >&2
         exit 1
     fi
-    python3 scripts/make_flash_image.py --image out/eg1850_sla_01700 --banks none -o "$OUT/flash_sla.img" >/dev/null
+    python3 scripts/make_flash_image.py --image out/${EG}_sla_01700 --banks none -o "$OUT/flash_sla.img" >/dev/null
     # with the slave, the machine also runs the DualEngine data link,
     # the slave's PCIe link to the SD host and its card-subsystem power-good loop
     export Z6II_SLAVE="$OUT/flash_sla.img"

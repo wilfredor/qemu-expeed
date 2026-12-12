@@ -33,11 +33,25 @@ BATT_FIELDS = ["0x04=00", "0x0a=00", "0x12=68", "0x14=1e", "0x18=ad1b", "0x24=1e
 
 IDLE = 0x10107074  # the shared T-Kernel idle PC the hijack lands on
 IDLE_REENTER = 0x10107060  # where a returned core re-enters the idle loop (ARM)
-CODE = 0xD0000000  # payload, above the RTOS's memory so its allocators cannot reach it
 DATA_OFF = 0x300  # the payload's data; the landing trap sits 0x40 below
+DEVICE_STATE_MACHINE = 0x10204BDA  # the same in the Z 6II and Z 7II 1.70 images
+
+# per machine type (-M): the device-state object the power-on event goes to, and where the payload goes
+MODELS = {
+    # CODE above the RTOS's memory so its allocators cannot reach it
+    "z6ii": dict(device_state_obj=0xC1818BE0, code=0xD0000000),
+    # the Z 7II firmware fills its DRAM up to 0xffee5400 and uses the gaps of its scatter-load table at run
+    # time, so the payload takes the last 0x400 bytes of the boot block instead: the MMU maps VA 0x10000000
+    # (executable, read-only) to the copy of the flash the firmware makes at 0xbaa00000, and in the emulated
+    # flash the boot block holds only the 8-byte stub of make_flash_image.py, zeros after it
+    "z7ii": dict(device_state_obj=0xB1818BD0, code=0x1001FC00),
+}
+MACHINE = os.environ.get("EXPEED_MACHINE", "z6ii")
+if MACHINE not in MODELS:
+    sys.exit(f"EXPEED_MACHINE={MACHINE}: want one of {', '.join(MODELS)}")
+CODE = MODELS[MACHINE]["code"]
 LANDPC = CODE + DATA_OFF - 0x40
-DEVICE_STATE_MACHINE = 0x10204BDA
-DEVICE_STATE_OBJ = 0xC1818BE0
+DEVICE_STATE_OBJ = MODELS[MACHINE]["device_state_obj"]
 
 # gdb reads and writes memory through the selected thread's CPU, and with the slave Expeed in the machine
 # (Z6II_SLAVE) some threads are slave cores, with the slave's own address space. A thread is a master core when it
@@ -212,17 +226,38 @@ def qmp(f, cmd, **args):
             return r
 
 
+def llvm_tool(name):
+    """An LLVM tool from PATH or, failing that, from Homebrew's llvm (keg-only on macOS)."""
+    found = shutil.which(name)
+    if found:
+        return found
+    try:
+        prefix = subprocess.run(
+            ["brew", "--prefix", "llvm"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    path = os.path.join(prefix, "bin", name)
+    return path if os.path.exists(path) else None
+
+
 def assemble(asm):
-    """Thumb-2 assembly -> machine code, with the GNU assembler the DOOM build uses."""
+    """Thumb-2 assembly -> machine code, with the GNU assembler the DOOM build uses
+    or, where that is missing, LLVM's integrated assembler."""
     with tempfile.TemporaryDirectory() as d:
         obj, out = os.path.join(d, "stub.o"), os.path.join(d, "stub.bin")
         src = ".syntax unified\n.thumb\n" + asm
-        subprocess.run(
-            ["arm-none-eabi-as", "-mcpu=cortex-a7", "-o", obj], input=src, text=True, check=True
-        )
-        subprocess.run(
-            ["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", obj, out], check=True
-        )
+        if shutil.which("arm-none-eabi-as"):
+            as_cmd = ["arm-none-eabi-as", "-mcpu=cortex-a7", "-o", obj]
+            objcopy = "arm-none-eabi-objcopy"
+        elif llvm_tool("llvm-mc") and llvm_tool("llvm-objcopy"):
+            as_cmd = [llvm_tool("llvm-mc"), "-triple=thumbv7a-none-eabi", "-mcpu=cortex-a7",
+                      "-filetype=obj", "-o", obj]
+            objcopy = llvm_tool("llvm-objcopy")
+        else:
+            sys.exit("drive_poweron: no ARM assembler (arm-none-eabi-as, or llvm-mc and llvm-objcopy)")
+        subprocess.run(as_cmd, input=src, text=True, check=True)
+        subprocess.run([objcopy, "-O", "binary", "-j", ".text", obj, out], check=True)
         return open(out, "rb").read()
 
 
@@ -334,10 +369,23 @@ def main():
     )
     ap.add_argument(
         "--interactive",
-        metavar="gtk|vnc=:N",
-        help="open the display (a GTK window, or VNC display :N) and, at the end of --settle, hand the "
+        metavar="gtk|cocoa|sdl|vnc=:N",
+        help="open the display (a GTK, Cocoa or SDL window, or VNC display :N) and, at the end of --settle, hand the "
         "running machine over instead of quitting: the window's keys are the camera's buttons (F1 lists "
         "them). Ends when QEMU does",
+    )
+    ap.add_argument(
+        "--end-shot",
+        metavar="PNG",
+        help="without --interactive: save the panel as PNG at the end of --settle, before quitting",
+    )
+    ap.add_argument(
+        "--end-dump",
+        action="append",
+        default=[],
+        metavar="ADDR:SIZE:PATH",
+        help="without --interactive: write SIZE bytes of the master's memory at virtual ADDR to PATH at the "
+        "end of --settle, as master core 0 sees it (QMP memsave: fast for large ranges); repeatable",
     )
     ap.add_argument("--pid-file", help="write QEMU's PID here while it runs (removed at the end)")
     ap.add_argument(
@@ -418,15 +466,15 @@ def main():
     )  # /tmp: a socket path is at most 107 bytes
     atexit.register(shutil.rmtree, gdb_dir, True)
     gdb_target = os.path.join(gdb_dir, "gdb")
-    cmd = [QEMU, "-M", "z6ii", "-display", "none", "-serial", "null"]
+    cmd = [QEMU, "-M", MACHINE, "-display", "none", "-serial", "null"]
     cmd += ["-qmp", f"unix:{sock},server,nowait", "-gdb", f"unix:{gdb_target},server=on,wait=off"]
     cmd += ["-S", "-icount", f"shift={a.vtime},sleep=off"]
-    if a.interactive == "gtk":
-        cmd += ["-display", "gtk"]  # overrides the -display none above
+    if a.interactive in ("gtk", "cocoa", "sdl"):
+        cmd += ["-display", a.interactive]  # overrides the -display none above
     elif a.interactive and a.interactive.startswith("vnc="):
         cmd += ["-vnc", a.interactive[4:]]
     elif a.interactive:
-        sys.exit(f"--interactive {a.interactive}: want gtk or vnc=:N")
+        sys.exit(f"--interactive {a.interactive}: want gtk, cocoa, sdl or vnc=:N")
 
     p = subprocess.Popen(
         cmd,
@@ -475,6 +523,15 @@ def main():
             threading.Thread(target=shots_on_enter, args=(f, a.shot_dir), daemon=True).start()
             p.wait()
         else:
+            for spec in a.end_dump:
+                addr, size, path = spec.split(":", 2)
+                r = qmp(f, "memsave", val=int(addr, 0), size=int(size, 0), filename=os.path.abspath(path),
+                        **{"cpu-index": 0})
+                if "error" in r:
+                    print("  dump %s FAILED: %s" % (path, r["error"]))
+            if a.end_shot:
+                r = qmp(f, "screendump", filename=os.path.abspath(a.end_shot), format="png")
+                print("  panel -> %s%s" % (a.end_shot, (" FAILED: %s" % r["error"]) if "error" in r else ""))
             qmp(f, "quit")
         try:
             p.wait(timeout=30)
@@ -515,9 +572,12 @@ def drive(qemu, gdb_target, events, tmpd, t_end, timeout=7200):
     script = os.path.join(tmpd, "vtime.py")
     open(script, "w").write(gdb_script(gdb_target, events))
     log = os.path.join(tmpd, "vtime_gdb.txt")
-    gp = subprocess.Popen(
-        ["gdb-multiarch", "-batch", "-x", script], stdout=open(log, "w"), stderr=subprocess.STDOUT
-    )
+    if shutil.which("gdb-multiarch"):
+        gdb_cmd = ["gdb-multiarch", "-batch", "-x", script]
+    else:
+        # no gdb (e.g. macOS on Apple Silicon): the same script over the remote protocol directly
+        gdb_cmd = [sys.executable, "-u", os.path.join(HERE, "rsp_gdb.py"), script]
+    gp = subprocess.Popen(gdb_cmd, stdout=open(log, "w"), stderr=subprocess.STDOUT)
     atexit.register(gp.kill)
     t0 = time.time()
     while True:

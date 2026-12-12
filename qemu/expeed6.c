@@ -39,8 +39,8 @@ const char *cluster_tag(void)
     return current_cpu && s_slave_root && current_cpu->memory == s_slave_root ? ".sla" : "";
 }
 
-#define RTOS_MEM_LO 0xc1800000u
-#define RTOS_MEM_HI 0xc6100000u
+#define RTOS_MEM_LO (expeed_model->rtos_mem_lo)
+#define RTOS_MEM_HI (expeed_model->rtos_mem_hi)
 
 bool expeed6_fw_peek(AddressSpace *as, uint32_t addr, void *buf, size_t len)
 {

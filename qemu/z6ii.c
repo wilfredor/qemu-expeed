@@ -25,6 +25,7 @@
 #include "expeed6_sio.h"
 #include "expeed6_hdmac.h"
 #include "z6ii.h"
+#include "z6ii_fw.h"
 #include "sysemu/reset.h"
 #include "exec/address-spaces.h"
 #include "exec/exec-all.h"
@@ -147,8 +148,8 @@ static void z6ii_build_slave(MachineState *machine, bool el3)
     memory_region_add_subregion(root, IMAGE_BASE, image);
     z6ii_map_reset_alias(root, image, "expeed6.sla.image@0");
     mr = g_new(MemoryRegion, 1);
-    memory_region_init_ram(mr, NULL, "expeed6.sla.ram", RAM_SIZE, &error_fatal);
-    memory_region_add_subregion(root, RAM_BASE, mr);
+    memory_region_init_ram(mr, NULL, "expeed6.sla.ram", SLAVE_RAM_SIZE, &error_fatal);
+    memory_region_add_subregion(root, SLAVE_RAM_BASE, mr);
     mr = g_new(MemoryRegion, 1);
     memory_region_init_ram(mr, NULL, "expeed6.sla.sram04", 0x00040000, &error_fatal);
     memory_region_add_subregion(root, 0x04000000, mr);
@@ -192,8 +193,50 @@ static void z6ii_pause_at_schedule(const char *spec)
     g_strfreev(parts);
 }
 
+/*
+ * The bodies. The Z 6II values are the ones the machine always had.
+ * The Z 7II ones come from its 1.70 master image (eg1840_mas_01700), see docs/z7ii_addresses.md:
+ * - DRAM: the scatter-load table at image offset 0x14000 zero-fills 0x40000000 (0x10000 bytes)
+ *   and 0x50300000 up to 0xffee5400, and the boot code writes 0x50000000..0x502fffff before that,
+ *   so the master's DRAM starts at 0x50000000 instead of 0x80100000, with a 64 KiB block at 0x40000000
+ *   (under the LLI window when the slave runs, as on the Z 6II).
+ * - RTOS memory: the initialised data segment starts at 0xb1800000 (scatter entry 0) and the area
+ *   ends at 0xb5f00000, where scatter entry 3 starts; the boot code's pair at 0x10020384 holds
+ *   {0xb2c00000, 0xb5f00000} where the Z 6II's holds {0xc2be0000, 0xc6100000}.
+ * - the DualEngine ring: the 0xc618-byte zero-filled block of scatter entry 14, 0xb7cf0000
+ *   (0xc7ef0000 on the Z 6II); the scatter table copy at 0x100340e4 names it in both images.
+ * - the sensor parameter block: not located yet, the sensor model uses its defaults.
+ */
+static const ExpeedModel expeed_models[] = {
+    {
+        .name = "z6ii", .camera = "Z 6II", .master_image = "eg1850_mas",
+        .ram_base = 0x80100000ULL, .ram_size = 0x7ff00000ULL,
+        .ring_mas = 0xc7ef0000ULL,
+        .rtos_mem_lo = 0xc1800000u, .rtos_mem_hi = 0xc6100000u,
+        .sensor_params_va = FW_SENSOR_PARAMS_VA,
+        .xqd_serial = "Z6II-XQD",
+    },
+    {
+        .name = "z7ii", .camera = "Z 7II", .master_image = "eg1840_mas",
+        .ram_base = 0x50000000ULL, .ram_size = 0xb0000000ULL,
+        .ram_low_base = 0x40000000ULL, .ram_low_size = 0x00010000ULL,
+        .ring_mas = 0xb7cf0000ULL,
+        .rtos_mem_lo = 0xb1800000u, .rtos_mem_hi = 0xb5f00000u,
+        .xqd_serial = "Z7II-XQD",
+    },
+};
+
+const ExpeedModel *expeed_model = &expeed_models[0];
+
 static void z6ii_init(MachineState *machine)
 {
+    const char *type = object_get_typename(OBJECT(machine));
+    for (int i = 0; i < ARRAY_SIZE(expeed_models); i++) {
+        g_autofree char *t = g_strdup_printf(MACHINE_TYPE_NAME("%s"), expeed_models[i].name);
+        if (!strcmp(type, t)) {
+            expeed_model = &expeed_models[i];
+        }
+    }
     qemu_timer_virtual_may_run = z6ii_virtual_timers_may_run;
     if (getenv("EMU_PAUSE_AT")) {
         z6ii_pause_at_schedule(getenv("EMU_PAUSE_AT"));
@@ -218,8 +261,14 @@ static void z6ii_init(MachineState *machine)
 
     z6ii_image_init(image);
     memory_region_add_subregion(sysmem, IMAGE_BASE, image);
-    memory_region_init_ram(ram, NULL, "expeed6.ram", RAM_SIZE, &error_fatal);
-    memory_region_add_subregion(sysmem, RAM_BASE, ram);
+    memory_region_init_ram(ram, NULL, "expeed6.ram", expeed_model->ram_size, &error_fatal);
+    memory_region_add_subregion(sysmem, expeed_model->ram_base, ram);
+    if (expeed_model->ram_low_size) {
+        MemoryRegion *low = g_new(MemoryRegion, 1);
+        memory_region_init_ram(low, NULL, "expeed6.ram.low", expeed_model->ram_low_size, &error_fatal);
+        memory_region_add_subregion(sysmem, expeed_model->ram_low_base, low);
+    }
+
     z6ii_map_reset_alias(sysmem, image, "expeed6.image@0");
 
     load_flash(as, flash);
@@ -261,8 +310,8 @@ static void z6ii_init(MachineState *machine)
     memory_region_init_ram(ring, NULL, "expeed6.dualring", RING_SIZE, &error_fatal);
     MemoryRegion *ringmas = g_new(MemoryRegion, 1);
     memory_region_init_alias(ringmas, NULL, "expeed6.dualring.mas", ring, 0, RING_SIZE);
-    if (!z6ii_slave_flash()) {
-        memory_region_add_subregion_overlap(sysmem, RING_MAS, ringmas, 2);
+    if (!z6ii_slave_flash() && expeed_model->ring_mas) {
+        memory_region_add_subregion_overlap(sysmem, expeed_model->ring_mas, ringmas, 2);
     }
     z6ii_build_slave(machine, el3);
 
@@ -275,7 +324,8 @@ static void z6ii_init(MachineState *machine)
 static void z6ii_machine_class_init(ObjectClass *oc, void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
-    mc->desc = "Nikon Expeed master (eg1850_mas), boots from reset";
+    const ExpeedModel *m = data;
+    mc->desc = g_strdup_printf("Nikon %s: Expeed master (%s), boots from reset", m->camera, m->master_image);
     mc->init = z6ii_init;
     mc->reset = z6ii_machine_reset;
     mc->max_cpus = 2 * NUM_CPU;
@@ -285,15 +335,17 @@ static void z6ii_machine_class_init(ObjectClass *oc, void *data)
     mc->ignore_memory_transaction_failures = true;
 }
 
-static const TypeInfo z6ii_machine_type = {
-    .name = MACHINE_TYPE_NAME("z6ii"),
-    .parent = TYPE_MACHINE,
-    .class_init = z6ii_machine_class_init,
-};
-
 static void z6ii_machine_register_types(void)
 {
-    type_register_static(&z6ii_machine_type);
+    for (int i = 0; i < ARRAY_SIZE(expeed_models); i++) {
+        TypeInfo ti = {
+            .name = g_strdup_printf(MACHINE_TYPE_NAME("%s"), expeed_models[i].name),
+            .parent = TYPE_MACHINE,
+            .class_init = z6ii_machine_class_init,
+            .class_data = (void *)&expeed_models[i],
+        };
+        type_register(&ti);
+    }
 }
 
 type_init(z6ii_machine_register_types)

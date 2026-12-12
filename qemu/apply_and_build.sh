@@ -95,18 +95,26 @@ grep -q "z6ii: 14, not 12" "$QEMU_SRC/accel/tcg/tb-jmp-cache.h" ||
 grep -q "z6ii: EMU_SPIN_YIELD" "$QEMU_SRC/target/arm/tcg/translate.c" ||
   patch -d "$QEMU_SRC" -p1 < "$HERE/spin-yield.patch"
 
+# portable in-place edits (GNU and BSD/macOS): delete the lines matching a regex, append a line after a match
+delete_lines() {
+  awk -v re="$1" '$0 !~ re' "$2" > "$2.tmp" && mv "$2.tmp" "$2"
+}
+append_after() {
+  awk -v re="$1" -v line="$2" '{print} $0 ~ re {print line}' "$3" > "$3.tmp" && mv "$3.tmp" "$3"
+}
+
 EG_C=""
 for f in "${EG_FILES[@]}"; do
   case "$f" in *.c) EG_C="$EG_C${EG_C:+, }'$f'" ;; esac
 done
 EG_LINE="arm_ss.add(when: 'CONFIG_Z6II', if_true: [files($EG_C), jpeg])"
 if ! grep -qxF "$EG_LINE" "$QEMU_SRC/hw/arm/meson.build"; then
-  sed -i "/CONFIG_Z6II/d" "$QEMU_SRC/hw/arm/meson.build"
-  sed -i "/arm_ss.add(when: 'CONFIG_SABRELITE'/a $EG_LINE" "$QEMU_SRC/hw/arm/meson.build"
+  delete_lines "CONFIG_Z6II" "$QEMU_SRC/hw/arm/meson.build"
+  append_after "arm_ss[.]add[(]when: 'CONFIG_SABRELITE'" "$EG_LINE" "$QEMU_SRC/hw/arm/meson.build"
 fi
 
-sed -i "/mma845x/d" "$QEMU_SRC/hw/i2c/meson.build"
-sed -i "/CONFIG_BITBANG_I2C/a i2c_ss.add(when: 'CONFIG_MMA845X', if_true: files('mma845x.c'))" \
+delete_lines "mma845x" "$QEMU_SRC/hw/i2c/meson.build"
+append_after "CONFIG_BITBANG_I2C" "i2c_ss.add(when: 'CONFIG_MMA845X', if_true: files('mma845x.c'))" \
     "$QEMU_SRC/hw/i2c/meson.build"
 
 kconfig_put() {
@@ -138,18 +146,26 @@ if [ -d build ] && [ ! -w build ]; then
   exit 1
 fi
 
-[ -d build ] || ./configure --target-list=arm-softmmu --disable-docs --disable-werror
+# QEMU_PYTHON: the Python configure uses (macOS: a Homebrew python3.12, as QEMU 9.1 does not take the newest)
+CONFIGURE_PY=()
+[ -n "${QEMU_PYTHON:-}" ] && CONFIGURE_PY=(--python="$QEMU_PYTHON")
+[ -d build ] || ./configure --target-list=arm-softmmu --disable-docs --disable-werror ${CONFIGURE_PY[@]+"${CONFIGURE_PY[@]}"}
 
 EG_OBJS=""
 for f in "${EG_FILES[@]}"; do
   case "$f" in *.c) EG_OBJS="$EG_OBJS ${f%.c}" ;; esac
 done
+# the target list once, to a variable: `ninja ... | grep -q` under pipefail fails whenever grep stops reading early
+TARGETS="$(ninja -C build -t targets all 2>/dev/null || true)"
 for obj in $EG_OBJS mma845x; do
-  if [ -d build ] && ! ninja -C build -t targets all 2>/dev/null | grep -q "$obj\.c\.o"; then
-    meson setup --reconfigure build
+  if [ -d build ] && ! grep -q "$obj\.c\.o" <<< "$TARGETS"; then
+    # meson lives in the build's own venv (build/pyvenv), not necessarily on PATH
+    MESON=meson
+    [ -x build/pyvenv/bin/meson ] && MESON=build/pyvenv/bin/meson
+    "$MESON" setup --reconfigure build
     break
   fi
 done
 
 ninja -C build qemu-system-arm
-echo "built: $QEMU_SRC/build/qemu-system-arm  (machine: -M z6ii)"
+echo "built: $QEMU_SRC/build/qemu-system-arm  (machines: -M z6ii, -M z7ii)"

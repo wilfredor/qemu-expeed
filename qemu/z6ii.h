@@ -16,10 +16,10 @@
 #define IMAGE_BASE 0x10000000ULL
 #define IMAGE_SIZE 0x04000000ULL
 
-#define RAM_BASE 0x80100000ULL
-#define RAM_SIZE 0x7FF00000ULL
+/* the slave's DRAM, on both bodies; the master's comes from the model (expeed_model) */
+#define SLAVE_RAM_BASE 0x80100000ULL
+#define SLAVE_RAM_SIZE 0x7FF00000ULL
 
-#define RING_MAS  0xc7ef0000ULL
 #define RING_SIZE 0x00010000ULL
 
 

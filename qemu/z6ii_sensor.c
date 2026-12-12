@@ -30,8 +30,10 @@ void sensor_spi_start(void)
     if (s->in_still && s->still_dirty && s->on && sensor_exposure_now(&f)) {
         s->still_f = f;
         s->still_dirty = false;
-        uint8_t c[0xd8];
-        expeed6_fw_peek(s->as, FW_SENSOR_PARAMS_VA, c, sizeof(c));
+        uint8_t c[0xd8] = { 0 };
+        if (expeed_model->sensor_params_va) {
+            expeed6_fw_peek(s->as, expeed_model->sensor_params_va, c, sizeof(c));
+        }
         const uint32_t b0 = ldl_le_p(c + 0xb0), gr = ldl_le_p(c + 0xcc), gb = ldl_le_p(c + 0xd0);
         s->still_dg = (gr && gb && b0) ? (float)((gr + gb) / 2.0 / 4096.0 * b0 / 4096.0) : 1.0f;
     }
@@ -77,11 +79,11 @@ static bool sensor_exposure_now(double *f)
 {
     Z6iiSensorState *s = &s_sensor;
     SensorExposure ex;
-    if (!s->on || !s->as) {
+    if (!s->on || !s->as || !expeed_model->sensor_params_va) {
         return false;
     }
     uint8_t b[0x10];
-    expeed6_fw_peek(s->as, FW_SENSOR_PARAMS_VA + 0x94, b, sizeof(b));
+    expeed6_fw_peek(s->as, expeed_model->sensor_params_va + 0x94, b, sizeof(b));
     const uint32_t v = b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
     const uint32_t h = b[8] | b[9] << 8;
     const uint32_t ofs = b[0xc] | b[0xd] << 8 | b[0xe] << 16 | (uint32_t)b[0xf] << 24;

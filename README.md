@@ -163,6 +163,13 @@ Steps:
 To run DOOM on a real camera, please see [this guide](docs/run_doom_on_camera.md).
 
 
+## Nikon Z 7II
+The machine `z7ii` (`-M z7ii`) runs the Z 7II's firmware C 1.70 on the same models,
+and the build and the scripts also work natively on macOS.
+It boots to the shooting screen, then stops at an error dialog.
+See [docs/z7ii.md](docs/z7ii.md) for how to unpack, build and run it, and for its status.
+
+
 ## Documentation
 You find the documentation served on
 [qemu-expeed.arnebaeyens.com](https://qemu-expeed.arnebaeyens.com/),
