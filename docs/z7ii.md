@@ -8,9 +8,9 @@ Where each address comes from is in [Z 7II addresses](z7ii_addresses.md).
 
 Status: the firmware boots from reset, starts the RTOS and its tasks, takes the power-on
 event, shows live view of the scene with the shooting screen over it, and a shutter press
-writes `DCIM/100NZ7_2/DSC_0001.JPG` (8256 x 5504, `NIKON Z 7_2`). NEF files are not written
-yet: the setting that selects the image quality has not been found (see
-[Open differences](#open-differences)).
+writes `DCIM/100NZ7_2/DSC_0001.JPG` (8256 x 5504, `NIKON Z 7_2`), or with `QUALITY=raw`
+`DSC_0001.NEF` (8288 x 5520, 14 bits, lossless compressed), or with `QUALITY=raw+jpeg` both
+(see [Image quality](#image-quality)).
 
 ## What differs from `z6ii`
 
@@ -103,7 +103,9 @@ it as for the Z 6II (clock, exposure mode, 0x057a and the others in the script):
 keys has the same flags, size, page key count and default value in both images' descriptor
 tables (Z 6II 0x1190b944, Z 7II 0x118fb024). With the clock keys alone a release ends in "Error.
 Press shutter-release button to reset." on both bodies; the clock keys and 0x057a=1 are enough
-for a picture on the Z 6II. `SETTINGS=` turns them off.
+for a picture on the Z 6II. `SETTINGS=` turns them off. `QUALITY=raw` or `QUALITY=raw+jpeg`
+adds the image quality key to them ([Image quality](#image-quality)); unset, the firmware's
+default (JPEG Normal) stays and the flash image is the same as before the option.
 
 On macOS the memory card image needs `mkfs.vfat` (Homebrew `dosfstools`); without it, run with
 `CARD=0`, as for the milestones below, or put a card image at `OUTDIR/card.img` beforehand:
@@ -208,6 +210,50 @@ banks, no card unless said).
     JPEG codec job is cut to its destination (`expeed6.jpegco: 19135442-byte stream cut to the
     14768640-byte destination` on stderr, not seen on `z6ii`); the main image in the file is
     14,495,423 bytes and decodes without errors.
+15. **NEF.** With `QUALITY=raw` (key 0x0501 = 1) the same release writes
+    `DCIM/100NZ7_2/DSC_0001.NEF`, 54,930,034 bytes, and the panel shows `RAW` and 11 shots left
+    (67 with JPEG Normal). `exiftool`: Model `NIKON Z 7_2`, Quality `RAW`, NEF compression
+    Lossless, the raw image in SubIFD1 (8288 x 5520, 14 bits, Nikon NEF Compressed, one
+    49,943,154-byte strip) with NikonNEFInfo (0xc7d5, 448 bytes) in the same IFD as in the
+    sample NEF from a real Z 7II, an 8256 x 5504 JpgFromRaw preview in SubIFD0 that decodes,
+    1/125 s, ISO 2000. LibRaw (`rawpy`) opens it: raw 8288 x 5520, black 1008 on the four
+    channels, white 16383, RGBG pattern. The raw data is the scene: every pixel is the sample
+    NEF's (black-subtracted) times 1.2578, within 0.53, so the two column halves (master and
+    slave) join with no seam; the factor comes from the sensor model's exposure (1/125 s
+    ISO 2000 against the scene's 1/8 s ISO 100 is 1.28; SHR and the gain codes give 1.2578).
+    No JPEG codec job is cut. `QUALITY=raw+jpeg` writes a NEF with the same raw data (158 bytes
+    of metadata differ) and `DSC_0001.JPG` (Quality Normal, 15,084,196 bytes, with the same cut
+    message as milestone 14); with key 0x0502 = 0 as well the JPEG is Fine,
+    28,370,262 bytes, and nothing is cut.
+
+## Image quality
+
+The quality is InfoData key 0x0501, the JPEG compression key 0x0502. Page 5 is one of the
+persistent pages kept in six copies (Z 7II bank table at 0xb18716d0: copies from 0xb2575bcc,
+0x248 bytes apart); the cell the getter (0x101017d8) reads and `settings_region.py` writes is in
+the first copy. Same descriptor index, type, size and default (3 and 1) in both images; the Z 6II
+cells are 0xc2561cd0 and 0xc2561cd4. At 10.06 s a batch setter (0x1026bb9e, 186 keys) copies
+them into the shooting state page 0x16, 0x0501 to 0x161a and 0x0502 to 0x1619, by the rule tables
+that pair them (Z 7II 0x118ec46c and 0x118ec3f4, Z 6II 0x118fcd8c and 0x118fcd14, each
+{0x1b0c, persistent key, state key}). Around the release (24.95 s to 25.74 s) the getter reads
+0x161a and 0x1619 38 times each, 0x0501 and 0x0502 9 times each, all through the same key-list
+readers; the quality branches found in the code (below) test the state keys.
+
+| 0x0501 / 0x161a | file | | 0x0502 / 0x1619 | JPEG |
+|---|---|---|---|---|
+| 0 | NEF + JPEG | | 0 | Fine |
+| 1 | NEF | | 1 | Normal |
+| 3 | JPEG (default) | | 2 | Basic |
+
+Evidence: the getter of PTP property 0x5004 (image quality; Z 7II 0x104c94ba, Z 6II 0x104cc012)
+turns 0x161a = 1 into code 7 (NEF), 0 into 8, 10, 12 (NEF + Basic, Normal, Fine) and 3 into 0, 2,
+4 (Basic, Normal, Fine) by 0x1619 = 2, 1, 0; the
+maker note's quality string (written on the slave, Z 7II 0x1013dd76, Z 6II 0x1013e192; the master
+has the same code at 0x104f82d2 and 0x104fae26) is `FINE`, `NORMAL`, `BASIC` for 0, 1, 2 in byte
++0x21f of the shot record, 1 in it at run time with the default; and the runs above: 0x0501 = 1
+sets 0x161a = 1 and writes a NEF only, 0 writes both, 0x0502 = 0 makes the JPEG Fine. 0x0c02 is
+read at the release, but not for the quality; 0x4805 is not read through the getter from 24.95 s
+to 25.74 s. Only the first copy of page 5 is written; the other five keep the default.
 
 ## Sensor blob
 
@@ -237,10 +283,16 @@ from them.
 
 ## Open differences
 
-- **NEF.** The InfoData key for the image quality is not known; the default is JPEG Normal, so
-  only a JPEG is written and LibRaw has nothing to open. 0x0c02 and 0x4805 were tried on the
-  panel (both keep `NORM`). The quality names are in the master image at 0x10665100..0x106651e0
-  (`RAW`, `RAW+FINE` ...), with no literal pointing at them.
+- **NEF on the Z 6II, RAW only.** With `QUALITY=raw+jpeg` the `z6ii` machine writes
+  `DSC_0001.NEF` (28,415,663 bytes, 6064 x 4040 for LibRaw, black 1008, white 16383,
+  NikonNEFInfo present) and `DSC_0001.JPG`. With `QUALITY=raw` the panel shows `RAW` and 21 shots
+  left but live view never starts (black at 23 s, no shutter speed or ISO) and a release writes
+  nothing. The sensor commands up to 11.7 s are the same as with JPEG; the
+  cause is not known. The Z 7II is not affected.
+- **JPEG codec cut, Normal only.** The `jpegco` cut of milestone 14 happens with JPEG Normal
+  (alone or with a NEF), not with Fine (28,370,262-byte JPEG, no cut) or with a NEF alone, so
+  the 14,768,640-byte destination of the first job depends on the quality, and the model's
+  19.1 MB Normal stream is larger than what the firmware allows for Normal.
 - **Sensor model.** The exposure comes from SHR and the four gain codes; the gain mode bytes
   (registers 0x059c, 0x041f, 0x05e5, 0x0880, 0x0881, 0x0885, 0x0056) are sent as zero and not
   read. The still marker is register 0x0001 of the synthetic mode command sets.
@@ -260,3 +312,4 @@ from them.
   `Z6II_KEYS="shift@24/3,s@25/1"`, `HANDOVER=25`, the settings dump and the Z 7II sample NEF as
   the scene, the flash image (md5 96f5e9eb...) and the final panel (md5 f575fa38...) are the
   same as before, and the card gets the same 8,220,246-byte `DSC_0001.JPG`.
+  With `QUALITY` unset this still holds after the image quality option (same md5s and file).

@@ -12,6 +12,7 @@
 #   NEF            the raw picture the sensor sees
 #   SETTINGS_DUMP  write the user settings region from this settings-store dump
 #   SETTINGS       with SETTINGS_DUMP: KEY=VALUE settings stored over it, space-separated
+#   QUALITY        with SETTINGS_DUMP: the image quality, jpeg (the firmware's default), raw or raw+jpeg
 #   MODEL          the body: z6ii (default) or z7ii, its images out/eg1850_* or out/eg1840_*
 
 set -euo pipefail
@@ -52,6 +53,16 @@ if [ -n "$SETTINGS_DUMP" ]; then
     # release ends in "Error. Press shutter-release button to reset." on both bodies; the clock keys
     # and 0x057a=1 are enough for a picture.
     SETTINGS="${SETTINGS-$CLOCK_SETTINGS 0x1701=3 0x057a=1 0x0205=0xa8 0x0208=0xe0 0x020c=0xa8 0x0c08=0xe0 0x0c07=0 0x0525=6 0x050f=3 0x0c02=5 0x4805=5 0x0303=1 0x0306=1}"
+    # Image quality, key 0x0501 (photo shooting menu page, same key on both bodies): 3 JPEG, 1 NEF,
+    # 0 NEF + JPEG; key 0x0502 is the JPEG compression (0 fine, 1 normal, 2 basic). At 10.06 s the
+    # firmware copies them to the shooting state keys 0x161a and 0x1619 (docs/z7ii.md).
+    case "${QUALITY:-}" in
+        "") ;;
+        jpeg) SETTINGS+=" 0x0501=3" ;;
+        raw) SETTINGS+=" 0x0501=1" ;;
+        raw+jpeg) SETTINGS+=" 0x0501=0" ;;
+        *) echo "run_emulator.sh: QUALITY=$QUALITY: want jpeg, raw or raw+jpeg" >&2; exit 1 ;;
+    esac
     STATUS_FIELDS+=(0x0f=03)
 fi
 FIELD_ARGS=()
