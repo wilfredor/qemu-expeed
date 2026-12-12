@@ -86,6 +86,15 @@ Consequences for the machine model (`-M z7ii`, see [The Z 7II machine](z7ii.md))
 | codec write, codec script | 0x10370cbf, 0x10370fb7 | 0x1036eb6f, 0x1036ee67 | found | same, 60 of 60 |
 | audio call (start) | 0x102e1645 | 0x102debab | likely | the first 27 instructions match (register allocation differs), then the stack setup is reordered |
 | audio call | 0x10201369 | 0x10201369 | found | 59 of 60 instructions identical |
+| sensor frame builder (per-frame register commands) | 0x102fae98 | 0x102fe1ea | found | same block offsets read for each register (see the register map in [The Z 7II machine](z7ii.md)); r1 = 0xb18a769c at run time (11.6 s) |
+| sensor command set sender (blob frames, lengths list ending in 0) | 0x10302588 | 0x1030621e | found | identical loop; called from 0x102fe442, 0x102fe4fa, 0x102fe5e8, 0x102fe6a4 |
+| release controller, its "allowed" query | 0x1022c28a, 0x10229c96 | 0x1022c40e, 0x10229e1a | found | same code; coverage after a full press diverges at the query's result |
+| release "allowed" flag | 0xc1869788 | 0xb1869878 | found | literal at 0x10229d0c / 0x10229e90 minus 0x28; 1 on the Z 6II, 0 on the Z 7II at 24.9 s |
+| release blocking set, mask (bit set descriptors) | 0xc18697a8, 0xc18697b0 | 0xb1869898, 0xb18698a0 | found | {124, words}; Z 7II has bits 0x2e and 0x61 set that the Z 6II has clear |
+| condition set/clear | 0x102273c2 | 0x10227542 | found | called with 0x2e from 0x10225efa (Z 6II 0x10225d88) and 0x61 from 0x102264d2 (Z 6II 0x10226362) |
+| remaining-shot property record (id 0x105, key 0x2f24) | 0xc1878180 | 0xb1878270 | found | Z 6II value 0x78 (120) from 10.2126 s, Z 7II 0 |
+| card slot readiness check | 0x104992f4 | 0x104969d4 | found | identical; the two slot object pointers at 0xc189db04 / 0xb189dae4 |
+| slot probe, request to the card task | 0x104969c4, 0x10485792 | 0x104940a4, 0x10482e72 | found | identical; the Z 7II request for the second slot is never handled (handler 0x10482bfc, Z 6II 0x1048551c) |
 | task groups (`z6ii_task_groups.h`) | 114 values | 77 by code context | likely | see below |
 
 Task groups: the Z 6II values were grouped by address and each group shifted to match the Z 7II
@@ -127,11 +136,18 @@ code that reads each table, Z 6II against Z 7II:
 | channel trims, stride 8 | +0xce830 | +0xbe650 | same functions | no |
 | two halfwords after the trims | +0xce888, +0xce88a | +0xbe6a8, +0xbe6aa | same functions | no |
 | readout modes, stride 0x50 | +0xea0 | +0xfa0 | 0x10302348, 0x1030604a | no |
+| command sets sent by 0x102fe574 (32-byte records, lengths list) | not matched (the synthetic mode commands are at +0xcf770, lengths +0xd1b70) | +0xcadd0, +0xcd9a0 | 0x102fe574 (Z 7II) | no |
+| other command sets (literal table 0x102fe510..0x102fe570) | | +0xbf180..+0xcad90 | 0x102fe1ea | no |
 
 In the readout mode records the fields from +4 on are 2 bytes later on the Z 7II (width at
 +0x12, height at +0x1a). The gain code to gain conversion is the same on both. The mode
 command sets the Z 6II sends from the blob (0x10302588) come on the Z 7II from literal tables
 in the code (0x102fe510.., 0x102fe9c4..0x102fe9d0) through 0x1030621e.
+
+Live view reads readout records 20 and 21 on the Z 7II (22 and 23 on the Z 6II, run-time
+read watch to 18 s); after a full press the Z 6II reads none of the readout records. The
+firmware's own size tables (Z 6II 0x11991f2c, Z 7II 0x119815d8) pair 6104 x 4222 and 6064 x 4040
+on the Z 6II with 8344 x 5672 and 8288 x 5520 on the Z 7II.
 
 The version check is what raised "Error. Turn camera off and then on again.": with the Z 6II
 blob the Z 7II read version 0 there.

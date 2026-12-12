@@ -8,8 +8,9 @@ Where each address comes from is in [Z 7II addresses](z7ii_addresses.md).
 
 Status: the firmware boots from reset, starts the RTOS and its tasks, takes the power-on
 event and shows live view of the scene with the shooting screen over it. Auto exposure and
-the shot counter are not right yet, and a shutter press does not write a file
-(see [Open differences](#open-differences)).
+the shot counter are not right yet, and a shutter press does not write a file: the release
+is refused because the second card slot never reports ready, so the remaining-shot count
+stays 0 (see [Open differences](#open-differences)).
 
 ## What differs from `z6ii`
 
@@ -100,7 +101,10 @@ the Z 6II's InfoData keys over it unless `SETTINGS` names them: the keys resolve
 the Z 7II's persistent image, but their meaning is not checked.
 
 On macOS the memory card image needs `mkfs.vfat` (Homebrew `dosfstools`); without it, run with
-`CARD=0`, as for the milestones below.
+`CARD=0`, as for the milestones below, or put a card image at `OUTDIR/card.img` beforehand:
+the MBR from `make_sd_image.py` (`mbr()`, partition at sector 8192), the partition attached
+with `hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount` and formatted with
+`newfs_msdos -F 32` on its first slice.
 
 The machine can also be started by hand, for example to stop at the T-Kernel idle loop:
 
@@ -162,18 +166,79 @@ banks, no card unless said).
 
 ## Open differences
 
-- **Auto exposure and the shot counter.** Where `z6ii` shows ISO AUTO 560 and the shots left,
-  `z7ii` shows 100 (140 in some runs) and an empty counter; after a half-press it goes to 1/8000 s and ISO 25600.
-  The sensor model decodes the IMX410's exposure registers (5/6) and the parameter block
-  fields +0x94..+0xd0; the Z 7II driver writes neither, so the scene is never scaled.
-- **Capture.** With a FAT32 card, `Z6II_KEYS="shift@24/3,s@25/1"`, `HANDOVER=25` and a
-  settings dump, `z6ii` writes `DCIM/100NZ6_2/DSC_0001.JPG`; `z7ii` mounts the card and makes
-  `NIKON001.DSC`, `DCIM` and `NIKON/Z_7_2`, but no image. The sensor model's still detection
-  also keys on an IMX410 register.
+- **Capture: why the release is refused.** With a FAT32 card, `Z6II_KEYS="shift@24/3,s@25/1"`,
+  `HANDOVER=25` and a settings dump, `z6ii` writes `DCIM/100NZ6_2/DSC_0001.JPG`; `z7ii` mounts
+  the card and makes `NIKON001.DSC`, `DCIM` and `NIKON/Z_7_2`, but the full press starts no
+  still sequence at all (no sensor command between 24.06 s and 27.03 s). The chain, from the
+  release down, each step with run-time evidence on both bodies:
+  1. The release controller (Z 6II 0x1022c28a, Z 7II 0x1022c40e, same code) asks
+     0x10229c96 / 0x10229e1a for a "release allowed" flag (Z 6II 0xc1869788, Z 7II
+     0xb1869878): 1 on the Z 6II, 0 on the Z 7II at 24.9 s, so the Z 7II takes the branch that
+     returns without starting a capture (coverage of the first 5 ms after the full press: 3848
+     new code blocks on the Z 6II, 196 on the Z 7II).
+  2. The flag is 1 when no bit of a "blocking conditions" bit set (descriptor 0xb1869898, 124
+     bits) is also in a mask (descriptor 0xb18698a0). At 24.0 s and 24.9 s the Z 7II set has two
+     bits more than the Z 6II's: condition 0x2e and condition 0x61, both in the mask.
+  3. Conditions are set or cleared through 0x10227542(id, ok) (Z 7II). Condition 0x61 is
+     cleared from the payload of event 0x043a002d (Z 6II at 10.2122 s: first word 0x78 = 120,
+     the remaining-shot count of the 1 GiB card); condition 0x2e from the same card state.
+     On the Z 7II that event comes only with a zero count, so both stay set.
+  4. The count (property record 0x105, Z 6II 0xc1878184, Z 7II 0xb1878274; written by
+     0x106af220 on the Z 6II at 10.2126 s, never after 10.10 s on the Z 7II) is posted by
+     0x1050c066 (Z 7II 0x105093aa) only if 0x104992f4 (Z 7II 0x104969d4) finds both card slot
+     objects ready (field +0x38).
+  5. The second slot's object (Z 7II at VA 0x159f16e0) gets +0x3c = 1, +0x38 = 0 at 10.2416 s from
+     0x104940a4, which then sends request {4, slot} to the card task through 0x10482e72 and waits.
+     On the Z 6II the same request (0x10485792) is answered within 0.3 ms (the task's
+     message handler 0x1048551c runs once, at 10.2120 s) and the object becomes +0x38 = 1. On the
+     Z 7II the handler (0x10482bfc) never runs in the whole run, so the slot stays busy, the
+     shot counter stays empty and the release is refused. The code on that path is identical
+     on both bodies; what the Z 7II card task waits for instead is the next thing to find.
+  The sensor blob does not take part: on `z6ii`, leaving out its readout, timing, gain or
+  mode command tables keeps the counter at 120; so do `SLAVE=0` and booting without a
+  settings dump.
+- **Auto exposure.** Where `z6ii` shows ISO AUTO 560 and the shots left, `z7ii` shows 100 (140
+  in some runs) and, after a half-press, 1/8000 s and ISO 25600: the scene is never scaled.
+  The Z 7II sensor speaks the same SPI frames as the IMX410 (0x81, register address
+  high/low, data), but a different register set. Both drivers build the frames from the same
+  parameter block (Z 6II 0xc18a7694, Z 7II 0xb18a769c; on the Z 7II the builder 0x102fe1ea gets
+  it in r1), at the same block offsets:
+
+  | block field | Z 6II register (0x102fae98) | Z 7II register (0x102fe1ea) |
+  |---|---|---|
+  | +0xac, 14 bits: shutter (SHR) | 0x0005/6 and 0x000b/c | 0x0007/8, after 0x0003/4 = {0, mode byte & 0xe0} |
+  | +0xb4, +0xb6, 12 bits each: gain codes | 0x003d..0x0040 | 0x001d..0x0020 |
+  | +0xb8, +0xba, 12 bits each: gain codes | 0x0047..0x004a | 0x0893..0x0896 |
+  | +0xbc | 0x05e1 (3: high conversion gain) | 0x059c |
+  | +0xbd | 0x05e2 | 0x041f |
+  | +0xbe | 0x05a6 | 0x05e5 |
+  | +0xbf | 0x05a8 | 0x0880 |
+  | +0xc0 | 0x041f | 0x0885 |
+  | +0xc1 | 0x05f7 | 0x0881 |
+  | +0xc2 | 0x05f8 | 0x0056 (value << 4 & 0x30) |
+  | +0xc3 | 0x0424 | |
+  | +0xc4 | 0x0055 | |
+
+  At run time the Z 7II writes these registers (143 frames to 24 s), all with 0 apart from
+  SHR = 2: the block is filled from the blob's timing and gain tables, which are empty in the
+  Z 7II declaration. Reg 0x08a7 = 0/1 comes from a literal (0x102fe62e). The mode command sets
+  are sent by 0x102fe574 from blob +0xcadd0 (record (a * 0xaf + m) * 32 + k * 8, with a = 1
+  when the request's first byte is 1, m its byte +0x74 and k 0..3 from its byte +0x8c; lengths
+  at +0xcd9a0), other command sets from blob +0xbf180..+0xcad90 (literal
+  table 0x102fe510..0x102fe570); with zeros nothing is sent, so no command selects a still
+  readout (in the capture run 0x102fe574 is not called at all up to 35 s, since the release
+  is refused first). Porting the exposure therefore needs the Z 7II blob's timing and gain tables (and
+  a register that marks a still, which the IMX410 model takes from register 0x0001 of the
+  synthetic Z 6II mode commands) declared first; the sensor model's register map is then the
+  table above.
 - **Sensor blob.** Only the version byte and the black levels are at Z 7II offsets. The other
   tables were matched in the code but still hold nothing (see the addresses page): timing,
-  gain codes, channel trims, readout modes (8288 x 5520 has no entry yet) and the mode
-  command sets, which the Z 7II builds from literal tables instead of the blob.
+  gain codes, channel trims, readout modes and the mode command sets (blob +0xcadd0, see
+  above). The firmware's own size tables give the Z 7II readout geometry: 0x119815d8 holds
+  8344 x 5672 and 8288 x 5520 where the Z 6II's 0x11991f2c holds 6104 x 4222 and 6064 x 4040
+  (the Z 6II synthetic full-frame readout is 6104 x 4040, so the Z 7II one would be 8344 x
+  5520). Live view reads readout records 20 and 21 on the Z 7II (22 and 23 on the Z 6II); the
+  still path reads no readout record on the Z 6II.
 - **Parameter banks.** Region places are the Z 7II's; regions 0x13, 0x15 and 0x1c are read at
   the same offsets on both bodies (run-time watch to 25 s); regions 0x23 and 0x24 differ in a
   few fields.
