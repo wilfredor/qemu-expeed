@@ -125,7 +125,8 @@ int iip_unit_regs_load(IipUnitRegs *u, uint64_t list, MipuMem mem);
 /* One job's evaluation: the register file (word-indexed from the block base), the job's units, and the ring row a
  * live-view channel is on (window n's plane 0 at slots[n], plane 1 at slots[n] + its +0x28; NULL: a one-shot job, whose
  * windows hold their own addresses).
- * A window whose slot is in the device page (0x80000000) is the MIPU's stream, given by iip_eval_stream.
+ * A window whose slot is in the stream page (expeed_mem, 0x80000000 on the Z 6II) is the MIPU's stream, given by
+ * iip_eval_stream.
  * Intermediate images (a resize's or a grid's output, the internal buffers) are kept on the host. */
 typedef struct IipEval IipEval;
 IipEval *iip_eval_new(const uint32_t *regs, const uint8_t *units, const uint32_t *slots, MipuMem mem);

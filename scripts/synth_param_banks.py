@@ -107,6 +107,14 @@ SENSOR_BLOB = Record(
     mode_cmd_lengths=U16[2] @ 0xD1B70,  # each command's length, 0 ends the list
 )
 
+# The Z 7II's blob (0x16e000 bytes) has the same kinds of tables at other offsets, found by
+# matching the code that reads each one in the Z 6II and Z 7II 1.70 images (docs/z7ii_addresses.md).
+# Its readout and command tables are laid out for the Z 7II's sensor and are not declared here.
+SENSOR_BLOB_Z7II = Record(
+    black_level=Record(12, level=U16 @ 6)[265] @ 0xAF440,
+    version=U8 @ 0xBE014,  # the boot wants (version << 4 | next byte >> 4) in 0x150..0x15f
+)
+
 SENSOR_BLACK = 1008  # 14-bit; the sensor model's black level
 SENSOR_TIMING = [  # (line_length, lines, width, offset) per readout mode 0..13
     (911, 4270, 6104, 532),
@@ -163,10 +171,10 @@ def gain_trim(gain):
 # --- the regions -------------------------------------------------------------------------------
 
 
-def declared():
-    """{region id: (its declaration, the values it sets)}."""
+def declared(body="z6ii"):
+    """{region id: (its declaration, the values it sets)} for `body` (param_flash.MODELS)."""
     codes = [{"code": (gain_code(g), gain_code(g))} for g in GAIN_LAW]
-    return {
+    regions = {
         0x13: (
             TEMP,
             dict(
@@ -226,15 +234,21 @@ def declared():
             ),
         ),
     }
+    if body == "z7ii":
+        regions[0x50] = (
+            SENSOR_BLOB_Z7II,
+            dict(black_level=265 * [{"level": SENSOR_BLACK}], version=0x15),
+        )
+    return regions
 
 
-def regions():
+def regions(body="z6ii"):
     """{region id: its bank image}."""
-    return {rid: decl(**values) for rid, (decl, values) in declared().items()}
+    return {rid: decl(**values) for rid, (decl, values) in declared(body).items()}
 
 
 def flash(layout):
     """The synthetic flash, as a ParamFlash."""
     out = ParamFlash(layout)
-    out.put_regions(regions())
+    out.put_regions(regions(layout.model.name))
     return out

@@ -26,6 +26,7 @@
 #include "expeed6_hdmac.h"
 #include "z6ii.h"
 #include "z6ii_fw.h"
+#include "mipu_model.h"
 #include "sysemu/reset.h"
 #include "exec/address-spaces.h"
 #include "exec/exec-all.h"
@@ -205,7 +206,13 @@ static void z6ii_pause_at_schedule(const char *spec)
  *   {0xb2c00000, 0xb5f00000} where the Z 6II's holds {0xc2be0000, 0xc6100000}.
  * - the DualEngine ring: the 0xc618-byte zero-filled block of scatter entry 14, 0xb7cf0000
  *   (0xc7ef0000 on the Z 6II); the scatter table copy at 0x100340e4 names it in both images.
- * - the sensor parameter block: not located yet, the sensor model uses its defaults.
+ * - the MIPU's stream page: the MIPU driver programs its output ring (MIPU +0x488..+0x4a4) and the IIP
+ *   window with 0x40000000/0x40008000 where the Z 6II's programs 0x80000000/0x80008000: the 1 MiB page
+ *   the MMU maps as device memory at 0x40000000 (0x80000000 on the Z 6II, under scatter entry 5 of each).
+ * - the sensor parameter block: 0xb18a769c, the Z 6II's 0xc18a7694 (z6ii_fw.h); the sensor driver
+ *   fills both with the same leading fields ({0x0200000b, 0xc0, ..} and on), and the Z 7II code
+ *   loads it as a literal in 7 places. The driver writes the Z 7II sensor's registers, not the
+ *   Z 6II's the sensor model decodes, so the model still falls back to its defaults.
  */
 static const ExpeedModel expeed_models[] = {
     {
@@ -213,6 +220,7 @@ static const ExpeedModel expeed_models[] = {
         .ram_base = 0x80100000ULL, .ram_size = 0x7ff00000ULL,
         .ring_mas = 0xc7ef0000ULL,
         .rtos_mem_lo = 0xc1800000u, .rtos_mem_hi = 0xc6100000u,
+        .dram_lo = 0x80000000u, .stream_page = 0x80000000u,
         .sensor_params_va = FW_SENSOR_PARAMS_VA,
         .xqd_serial = "Z6II-XQD",
     },
@@ -222,6 +230,8 @@ static const ExpeedModel expeed_models[] = {
         .ram_low_base = 0x40000000ULL, .ram_low_size = 0x00010000ULL,
         .ring_mas = 0xb7cf0000ULL,
         .rtos_mem_lo = 0xb1800000u, .rtos_mem_hi = 0xb5f00000u,
+        .dram_lo = 0x50000000u, .stream_page = 0x40000000u,
+        .sensor_params_va = FW_SENSOR_PARAMS_VA_Z7II,
         .xqd_serial = "Z7II-XQD",
     },
 };
@@ -237,6 +247,9 @@ static void z6ii_init(MachineState *machine)
             expeed_model = &expeed_models[i];
         }
     }
+    expeed_mem = (ExpeedMemWindows){ .dram_lo = expeed_model->dram_lo,
+                                     .stream_lo = expeed_model->stream_page,
+                                     .stream_hi = expeed_model->stream_page + 0x100000u };
     qemu_timer_virtual_may_run = z6ii_virtual_timers_may_run;
     if (getenv("EMU_PAUSE_AT")) {
         z6ii_pause_at_schedule(getenv("EMU_PAUSE_AT"));

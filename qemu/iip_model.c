@@ -105,7 +105,7 @@ int iip_model_resample(const IipImage *src, const IipImage *dst, MipuMem mem)
 int iip_scale_from_desc(IipScale *sc, uint64_t desc, MipuMem mem)
 {
     uint32_t w[8];
-    if (desc < 0x80000000u) {
+    if (desc < EXPEED_DRAM_LO) {
         return -1;
     }
     mem.read(mem.opaque, desc, w, sizeof(w));
@@ -456,7 +456,7 @@ int iip_unit_in_masks(unsigned id, uint32_t a, uint32_t b)
 int iip_unit_regs_load(IipUnitRegs *u, uint64_t list, MipuMem mem)
 {
     memset(u, 0, sizeof(*u));
-    if (list < 0x80000000u) {
+    if (list < EXPEED_DRAM_LO) {
         return -1;
     }
     for (int k = 0; k < 32; k++) {
@@ -478,7 +478,6 @@ int iip_unit_regs_load(IipUnitRegs *u, uint64_t list, MipuMem mem)
 #define EV_HOST     0x4000000000ull
 #define EV_SLOT     0x100000000ull
 #define EV_BUFS     32
-#define STREAM_PAGE 0x80000000u
 
 struct IipEval {
     const uint32_t *regs;
@@ -634,7 +633,7 @@ static int ev_window(IipEval *ev, unsigned n, IipImage *im, int *stream)
         return ev_fail(ev, "a window that is not enabled");
     }
     uint32_t b = ev->slots ? ev->slots[n] : IIP_GETI(r, WIN_ADDR0, n);
-    if (ev->slots && (b & 0xfff00000u) == STREAM_PAGE) {
+    if (ev->slots && b >= MIPU_STREAM_LO && b < MIPU_STREAM_HI) {
         if (!ev->stream.w) {
             return ev_fail(ev, "the stream window with no stream");
         }
@@ -649,8 +648,8 @@ static int ev_window(IipEval *ev, unsigned n, IipImage *im, int *stream)
     im->y = b;
     uint32_t a1 = IIP_GETI(r, WIN_ADDR1, n);
     im->c = !im->cpitch ? 0 : ev->slots ? (uint64_t)b + a1 : a1;
-    if (b < 0x80000000u || (b & 0x7f) || im->w < 2 || im->h < 2 || im->ypitch < im->w ||
-        (im->c && (im->cpitch < im->w || im->c < 0x80000000u))) {
+    if (b < EXPEED_DRAM_LO || (b & 0x7f) || im->w < 2 || im->h < 2 || im->ypitch < im->w ||
+        (im->c && (im->cpitch < im->w || im->c < EXPEED_DRAM_LO))) {
         if (!ev->why) {
             snprintf(ev->why_buf, sizeof(ev->why_buf),
                      "window %u outside DRAM or implausible: plane 0 %#" PRIx64 " pitch %u, plane 1 %#" PRIx64
@@ -791,7 +790,7 @@ static int render_unit(IipEval *ev, unsigned id, IipOutPath *p, int dry, int dep
         IipGrid g = { u.r[IIP_U_GRID_ADDR / 4], u.r[IIP_U_GRID_DIMS / 4] & 0xffff,
                       u.r[IIP_U_GRID_DIMS / 4] >> 16 };
         uint32_t gw, gh;
-        if (g.addr < 0x80000000u || !g.cols || !g.rows || g.cols > 256 || g.rows > 256 ||
+        if (g.addr < EXPEED_DRAM_LO || !g.cols || !g.rows || g.cols > 256 || g.rows > 256 ||
             iip_grid_extent(&g, &gw, &gh, ev->guest)) {
             return 0;
         }

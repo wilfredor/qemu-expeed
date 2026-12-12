@@ -7,9 +7,9 @@ C 1.70 (`Z7_2_0170.bin`, master `eg1840_mas_01700`, slave `eg1840_sla_01700`).
 Where each address comes from is in [Z 7II addresses](z7ii_addresses.md).
 
 Status: the firmware boots from reset, starts the RTOS and its tasks, takes the power-on
-event, brings up the display and draws the shooting screen, and then shows
-"Error. Turn camera off and then on again." Live view, capture and playback are not reached
-yet (see [Open differences](#open-differences)).
+event and shows live view of the scene with the shooting screen over it. Auto exposure and
+the shot counter are not right yet, and a shutter press does not write a file
+(see [Open differences](#open-differences)).
 
 ## What differs from `z6ii`
 
@@ -22,7 +22,9 @@ The two machines share every source file; `qemu/z6ii.c` holds a table of the bod
 | master DRAM | 0x80100000..0xffffffff | 0x50000000..0xffffffff, and 64 KiB at 0x40000000 |
 | DualEngine ring without a slave | RAM at 0xc7ef0000 | RAM at 0xb7cf0000 |
 | RTOS memory the DMA models keep out of | 0xc1800000..0xc6100000 | 0xb1800000..0xb5f00000 |
-| sensor parameter block the sensor model peeks at | 0xc18a7694 | not located: the model uses its defaults (exposure factor 1, no digital gain) |
+| sensor parameter block the sensor model peeks at | 0xc18a7694 | 0xb18a769c (the driver does not fill the fields the model reads: exposure factor 1, no digital gain) |
+| MIPU stream page (device memory, not DRAM) | 0x80000000..0x800fffff | 0x40000000..0x400fffff |
+| DRAM floor the image models check buffers against | 0x80000000 | 0x50000000 |
 | XQD serial | Z6II-XQD | Z7II-XQD |
 | slave DRAM, LLI window, SoC peripherals | | same |
 
@@ -36,7 +38,13 @@ The scripts take the body from the image or from `MODEL`/`EXPEED_MACHINE`:
 - `scripts/emu/run_emulator.sh` and `scripts/emu/default_settings.sh` take `MODEL=z7ii`.
 
 The synthetic parameter banks (`synth_param_banks.py`) are written at the Z 7II's region
-places, but their contents are still the Z 6II's.
+places. Their contents are the Z 6II's, except in the sensor blob (region 0x50), where the
+Z 7II declaration (`SENSOR_BLOB_Z7II`) puts the black levels and the version byte at the
+Z 7II's offsets.
+
+The MIPU stream page and the DRAM floor are machine settings (`expeed_mem` in
+`qemu/mipu_model.h`, set from the body table at machine init); the MIPU and IIP models used
+to have the Z 6II values built in.
 
 ## Unpack
 
@@ -137,24 +145,44 @@ banks, no card unless said).
    `make_flash_image.py --settings-dump` builds from that dump, the firmware boots to the same
    screen.
 
+9. **The error dialog's cause.** The GUI picks message 0x96 ("Error. Turn camera off and then
+   on again.") at 10.26 s. It comes from the sensor driver's check of the sensor blob's
+   version: the Z 7II code at 0x10305dac reads blob bytes +0xbe014/+0xbe015 and wants
+   `v = b0 << 4 | b1 >> 4` to be at least 0x150 with `v >> 4` equal to 0x15 (0x150..0x15f),
+   where the Z 6II (0x10302048) reads +0xce014 and accepts the same range (written there as
+   `v > 0x130` and `v >> 4 == 0x15`). The Z 6II blob's bytes land elsewhere in the Z 7II
+   layout, so the version read as 0. With the version byte 0x15 at +0xbe014 the dialog is gone.
+10. **Live view.** After that the panel showed a green frame: the Z 7II MIPU programs its
+    stream addresses (+0x488..+0x4a4) with 0x40000000/0x40008000, where the Z 6II uses
+    0x80000000/0x80008000, so the MIPU and IIP models took the stream for a DRAM buffer. With
+    the stream page and the DRAM floor per body the scene shows, with a magenta cast; with the
+    black levels at the Z 7II's blob offset (table at +0xaf440, read by 0x10301b56; Z 6II
+    +0xc8e00, 0x102fe43c) it shows in its colours. At 22 s the panel shows the scene, the
+    shooting screen, 1/30 s and ISO 100 or 140 (it differs between runs of the same setup).
+
 ## Open differences
 
-- **The error dialog.** Already at 11 s, with or without the slave, with the synthetic banks,
-  with empty (terminated) banks, and with or without the scene. Without any parameter bank
-  the display does not start at all. Seen so far: the master drives the sensor on SIO channel 8
-  from 10.14 s, then clocks 64 words of zeros and 0x0100 on channel 9 at 10.29 s, a read from a
-  device the machine does not model (the Z 6II models only channels 0, 1, 6 and 8); and the Ex
-  MCU requests 0x0201, 0x0204, 0x020a, 0x0211, 0x0109 and 0x0301 go unanswered
-  (`-d unimp` logs them; answering them with empty blocks stops the display, so they need real
-  contents). Which of these the firmware reports as the error is not established.
-- **Sensor.** The scene is a Z 7II NEF (8288 x 5520), but the parameter blob (region 0x50,
-  0x16e000 bytes on the Z 7II) and the readout tables are the Z 6II's (IMX410, 6104 wide), and
-  the sensor parameter block is not located, so exposure and digital gain fall back to 1.
-- **Parameter banks.** Region places are the Z 7II's; the field layouts are the Z 6II's.
-- **Firmware calls used by `programs/`** (file I/O, audio, codec), the status block address and
-  the DOOM demo's memory: not ported. The Z 6II payload area 0xd0000000 is Z 7II DRAM; the
-  power-on payload uses the top 0x400 bytes of the boot block instead (VA 0x1001fc00, see the
-  addresses page).
+- **Auto exposure and the shot counter.** Where `z6ii` shows ISO AUTO 560 and the shots left,
+  `z7ii` shows 100 (140 in some runs) and an empty counter; after a half-press it goes to 1/8000 s and ISO 25600.
+  The sensor model decodes the IMX410's exposure registers (5/6) and the parameter block
+  fields +0x94..+0xd0; the Z 7II driver writes neither, so the scene is never scaled.
+- **Capture.** With a FAT32 card, `Z6II_KEYS="shift@24/3,s@25/1"`, `HANDOVER=25` and a
+  settings dump, `z6ii` writes `DCIM/100NZ6_2/DSC_0001.JPG`; `z7ii` mounts the card and makes
+  `NIKON001.DSC`, `DCIM` and `NIKON/Z_7_2`, but no image. The sensor model's still detection
+  also keys on an IMX410 register.
+- **Sensor blob.** Only the version byte and the black levels are at Z 7II offsets. The other
+  tables were matched in the code but still hold nothing (see the addresses page): timing,
+  gain codes, channel trims, readout modes (8288 x 5520 has no entry yet) and the mode
+  command sets, which the Z 7II builds from literal tables instead of the blob.
+- **Parameter banks.** Region places are the Z 7II's; regions 0x13, 0x15 and 0x1c are read at
+  the same offsets on both bodies (run-time watch to 25 s); regions 0x23 and 0x24 differ in a
+  few fields.
+- **Writes into 0x40010000..0x4013a2dc** without the slave (milestone 3): not explained.
+- **`programs/`.** The firmware calls and the status words were matched (addresses page), but
+  the headers still hold the Z 6II values; the DOOM demo's memory is not ported. The Z 6II
+  payload area 0xd0000000 is Z 7II DRAM; the power-on payload uses the top 0x400 bytes of the
+  boot block instead (VA 0x1001fc00, see the addresses page).
 - **The `z6ii` machine is unchanged.** With `Z6_2_0170.bin`, the slave, no card and no settings
   dump, `MODEL=z6ii run_emulator.sh none` reaches live view at 22 s, and the panel and the run
-  log are identical to a build of the machine before the body table.
+  log are identical to a build of the machine before the body table and the per-body memory
+  windows.

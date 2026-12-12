@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+ExpeedMemWindows expeed_mem = { .dram_lo = 0x80000000u, .stream_lo = 0x80000000u, .stream_hi = 0x80100000u };
+
 #define MIPU_MAX_DIM 16384
 
 void mipu_job_from_regs(MipuJob *j, const uint32_t *regs)

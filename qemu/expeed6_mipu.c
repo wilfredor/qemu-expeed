@@ -342,7 +342,7 @@ static void mipu_stream_planes_out(Expeed6MipuState *s, int ch)
     uint32_t pitch = MIPU_GET(r, OUT_PITCH);
     for (int e = 0; e < 4; e++) {
         uint32_t ya = ring[e][0], ca = ring[e][1];
-        if (ya < 0x80000000u || (ya & 0xfff00000u) == 0x80000000u || pitch < d->w) {
+        if (ya < EXPEED_DRAM_LO || (ya >= MIPU_STREAM_LO && ya < MIPU_STREAM_HI) || pitch < d->w) {
             continue;
         }
         int k = 0;
@@ -359,7 +359,7 @@ static void mipu_stream_planes_out(Expeed6MipuState *s, int ch)
             continue;
         }
         bool cok =
-            ca >= 0x80000000u && expeed6_dma_guard_ok(ca, (size_t)pitch * (d->h / 2), "the MIPU stream's planes");
+            ca >= EXPEED_DRAM_LO && expeed6_dma_guard_ok(ca, (size_t)pitch * (d->h / 2), "the MIPU stream's planes");
         for (uint32_t y = 0; y < d->h; y++) {
             address_space_write(s->as, ya + (uint64_t)y * pitch, MEMTXATTRS_UNSPECIFIED,
                                 s->lv_y + (size_t)y * d->w, d->w);

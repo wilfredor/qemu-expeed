@@ -57,6 +57,8 @@ typedef struct ExpeedModel {
     uint64_t ram_low_base, ram_low_size; /* a second, small master DRAM block below it (0: none) */
     uint64_t ring_mas;          /* where the DualEngine ring sits on the master without a slave (0: none) */
     uint32_t rtos_mem_lo, rtos_mem_hi; /* the RTOS's own data and pools: no DMA model writes there */
+    uint32_t dram_lo;           /* the models take guest addresses below this for no DRAM */
+    uint32_t stream_page;       /* the MIPU's stream page (1 MiB, no memory behind it) */
     uint32_t sensor_params_va;  /* the firmware's sensor parameter block (0: not known, models use defaults) */
     const char *xqd_serial;
 } ExpeedModel;

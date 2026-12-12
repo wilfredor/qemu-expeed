@@ -36,8 +36,22 @@
 #define MIPU_DPCM6_GB_EVEN 0.3212f
 #define MIPU_DPCM6_GA_ODD  0.6117f
 #define MIPU_DPCM6_GB_ODD  0.4493f
-#define MIPU_STREAM_LO     0x80000000u
-#define MIPU_STREAM_HI     0x80100000u
+
+/*
+ * Where the body's master has its DRAM and the MIPU's stream page, as the models see them:
+ * guest addresses below dram_lo are not DRAM, and an output address in stream_lo..stream_hi
+ * (a device page with no memory behind it) feeds the IIP directly.
+ * Z 6II: DRAM from 0x80000000, stream page 0x80000000..0x80100000; Z 7II: DRAM from 0x50000000,
+ * stream page 0x40000000..0x40100000. The machine sets its body's (z6ii.c).
+ */
+typedef struct ExpeedMemWindows {
+    uint32_t dram_lo;
+    uint32_t stream_lo, stream_hi;
+} ExpeedMemWindows;
+extern ExpeedMemWindows expeed_mem;
+#define MIPU_STREAM_LO (expeed_mem.stream_lo)
+#define MIPU_STREAM_HI (expeed_mem.stream_hi)
+#define EXPEED_DRAM_LO (expeed_mem.dram_lo)
 
 /**
  * struct MipuMem: Emulator memory access helper

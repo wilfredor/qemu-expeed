@@ -76,24 +76,62 @@ Consequences for the machine model (`-M z7ii`, see [The Z 7II machine](z7ii.md))
 | `drive_poweron.py` `DEVICE_STATE_OBJ` | 0xc1818be0 | 0xb1818bd0 | found | literal in its wrappers; the method table and the callback at +0xbc match |
 | T-Kernel calls in `programs/z6ii/z6ii.h` | 0x101044a4..0x101049f0 | same | same | each stub's function code checked |
 | `Z6II_KNL_TCB_TABLE`, `MAX_TSKID`, stride | 0xc18ad81c, 0xc18ad820, 0xd8 | 0xb18ad81c, 0xb18ad820, 0xd8 | found | kernel code loads both and indexes by 0xd8; at run time 0xb2c33008 and 0x200, id 0x01000000+n at +0x08, state in byte +0x2b, name at +0xcc |
-| `FW_SENSOR_PARAMS_VA` | 0xc18a7694 | | open | no direct reference; check the gains at +0xcc/+0xd0 on a running machine |
+| `FW_SENSOR_PARAMS_VA` | 0xc18a7694 | 0xb18a769c | found | literal in 7 places of the Z 7II sensor driver; at 21 s it holds the Z 6II block's leading fields (0x0200000b, 0xc0, .., 0x6689 at +0x30, 0x23c at +0x60, 0x1cd7 at +0x68); the timing fields +0x94..+0xd0 the model reads stay 0 |
+| `mipu_model.h` stream page | 0x80000000..0x800fffff | 0x40000000..0x400fffff | found | the MIPU's stream registers +0x488..+0x4a4 hold 0x40000000/0x40008000 (Z 6II 0x80000000/0x80008000); the MMU maps that MiB as device memory |
+| `iip_model.c`, `expeed6_mipu.c` DRAM floor | 0x80000000 | 0x50000000 | found | master DRAM start above |
 | `RING_MAS` | 0xc7ef0000 | 0xb7cf0000 | found | scatter entry 14, the 0xc618-byte zero-filled block, in both images; the scatter table copy at 0x100340e4 names it in each |
-| `Z6II_STATUS` | 0xc25d6fc0 | | open | |
-| `Z6II_AUDIO_STREAM0` | 0xc1cf7468 | 0xb1cf7490 | likely (weak) | task-object shift, 4 of 5 |
-| file open, read, close | 0x105c1717, 0x105c1795, 0x105c1749 | | open | the code there differs on the Z 7II |
-| codec write, codec script, audio calls | 0x10370cbf, 0x10370fb7, 0x102e1645 | | open | the code there differs on the Z 7II |
-| audio call | 0x10201369 | 0x10201369 | likely | a function starts there |
-| task groups (`z6ii_task_groups.h`) | 115 values | 50 found by cluster shift | likely | see below |
+| `Z6II_STATUS` | 0xc25d6fc0 | 0xb25eaeac | found | the only two loads of the literal (Z 6II 0x10436608/0x1043660e) match Z 7II 0x10433ec4/0x10433eca, 16 of 16 instructions around each; at 21 s both bodies hold the same words there (main switch bit 0x200 set) |
+| `Z6II_AUDIO_STREAM0` | 0xc1cf7468 | 0xb1cf7468 | found | all 13 loads of the literal in the audio driver (Z 6II 0x102e1776..0x102e1b0a) match Z 7II 0x102decc2..0x102df056 instruction for instruction, each loading 0xb1cf7468 |
+| file open, read, close | 0x105c1717, 0x105c1795, 0x105c1749 | 0x105be9ab, 0x105bea29, 0x105be9dd | found | first 60 instructions identical apart from branch targets and literal offsets |
+| codec write, codec script | 0x10370cbf, 0x10370fb7 | 0x1036eb6f, 0x1036ee67 | found | same, 60 of 60 |
+| audio call (start) | 0x102e1645 | 0x102debab | likely | the first 27 instructions match (register allocation differs), then the stack setup is reordered |
+| audio call | 0x10201369 | 0x10201369 | found | 59 of 60 instructions identical |
+| task groups (`z6ii_task_groups.h`) | 114 values | 77 by code context | likely | see below |
 
 Task groups: the Z 6II values were grouped by address and each group shifted to match the Z 7II
 literal pool. Three groups match completely with one best shift: 0xc1864918..0xc186512c
 (32 values, +0x78 after -0x10000000), 0xc1d50288..0xc1d53284 (15, +0) and
-0xc1d19e10..0xc1d1b1bc (3, +0). The rest have to be read from the task control blocks at run
-time (table pointer at 0xb18ad81c).
+0xc1d19e10..0xc1d1b1bc (3, +0). Matching the code around each load of a value (10 instructions
+before and 6 after, at most one differing) gives a Z 7II value for 77 of the 114, 69 of them
+with a single candidate. The rest have to be read from the task control blocks at run time
+(table pointer at 0xb18ad81c).
+
+Method for the function and data rows: a Z 6II function's first instructions, with branch
+targets and PC-relative offsets masked, searched within 2 MiB of the same address in the Z 7II
+image; a data address from the instructions around each of its loads, searched the same way,
+reading the Z 7II literal the matching load uses.
 
 ## Parameter flash
 
 The bank layout matches the Z 6II's from 0x12960000 up. The regions `synth_param_banks.py` fills
 keep their ids on the Z 7II: 0x13 (0x100 bytes at 0xa100 in container 0x11), 0x15 (0x200 at
 0xa400), 0x1c (0x100 at 0xb700), 0x23 (0xd00 at 0x10800), 0x24 (0x2d00 at 0x11500) and 0x50
-(0x16e000, bank 0x13e80000). Their field offsets are not checked yet.
+(0x16e000, bank 0x13e80000). At run time (watch on container 0x11 to 25 s, with a half-press
+and a shutter press) both bodies read the same offsets of regions 0x13 (22), 0x15 (34) and 0x1c
+(1); in region 0x23 the Z 6II reads +0x89c and the Z 7II +0x850 and +0x894, and in region 0x24
+the Z 6II reads +0x68, +0x74, +0x78, +0xd0, +0xd4, +0x120, +0x350 and +0x39c, the Z 7II +0x4b8.
+
+### Sensor blob (region 0x50)
+
+The firmware restores the blob to DRAM (0xc7f00000 on the Z 6II, 0xb7d00000 on the Z 7II, from
+the runtime descriptor table), and the sensor driver indexes it from there. Offsets from the
+code that reads each table, Z 6II against Z 7II:
+
+| table | Z 6II | Z 7II | code (Z 6II, Z 7II) | ported |
+|---|---|---|---|---|
+| version, `(b0 << 4 \| b1 >> 4)` | +0xce014 (accepts 0x150..0x15f) | +0xbe014 (accepts 0x150..0x15f) | 0x10302048, 0x10305dac | yes, 0x15 |
+| black levels: mode * 33 * 12 + index * 12, level at +6 | +0xc8e00 | +0xaf440 | 0x102fe43c, 0x10301b56 | yes, `SENSOR_BLACK` |
+| timing: mode << 6 + rate << 4, field +2 | +0xce180 | +0xbe0c0 | 0x10301e84, 0x10305bf4 | no |
+| gain codes | +0xce540, stride 0x10 | +0xbe480, stride 4 | 0x103016c2, 0x103053ac | no |
+| second gain table | +0xce5e0 | +0xbe4ac | same functions | no |
+| channel trims, stride 8 | +0xce830 | +0xbe650 | same functions | no |
+| two halfwords after the trims | +0xce888, +0xce88a | +0xbe6a8, +0xbe6aa | same functions | no |
+| readout modes, stride 0x50 | +0xea0 | +0xfa0 | 0x10302348, 0x1030604a | no |
+
+In the readout mode records the fields from +4 on are 2 bytes later on the Z 7II (width at
++0x12, height at +0x1a). The gain code to gain conversion is the same on both. The mode
+command sets the Z 6II sends from the blob (0x10302588) come on the Z 7II from literal tables
+in the code (0x102fe510.., 0x102fe9c4..0x102fe9d0) through 0x1030621e.
+
+The version check is what raised "Error. Turn camera off and then on again.": with the Z 6II
+blob the Z 7II read version 0 there.

@@ -9,7 +9,8 @@
  * to other firmware versions and definitely not to custom code.
  * But if you do it, put the relevant addresses in this file.
  *
- * All addresses in this file are for the Nikon Z 6II v1.70 (Z6_2_0170.bin).
+ * The addresses are for the Nikon Z 6II v1.70 (Z6_2_0170.bin), and the _Z7II ones for the
+ * Z 7II C 1.70 (Z7_2_0170.bin, see docs/z7ii_addresses.md).
  *
  * Copyright (c) 2026 Arne Baeyens
  *
@@ -20,6 +21,7 @@
 #ifndef Z6II_FW_H
 #define Z6II_FW_H
 
-#define FW_SENSOR_PARAMS_VA 0xc18a7694u
+#define FW_SENSOR_PARAMS_VA      0xc18a7694u
+#define FW_SENSOR_PARAMS_VA_Z7II 0xb18a769cu
 
 #endif
